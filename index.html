@@ -226,7 +226,7 @@
   .touchOnly { display: none; }
   body.touch .touchOnly { display: block; }
   body.touch div.touchOnly.levels { display: grid; }
-  body.touch .pcOnly { display: none; }
+  body.touch .pcOnly { display: none !important; } /* !important: #keyList's own display would win otherwise */
   #keyList { display: grid; grid-template-columns: 1fr auto auto; gap: 5px 6px; align-items: center; font-size: 14px; }
   #keyList button { min-width: 74px; padding: 6px 8px; font-size: 13px; font-weight: 700; color: var(--text); background: rgba(255, 255, 255, .06); border: 1px solid var(--line); border-radius: 7px; }
   #keyList button:hover { border-color: var(--hot); }
@@ -476,10 +476,13 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-11-28.2';
+const BUILD = '2026-11-30.1';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
+  ['30 Nov 2026', [
+    'Phones: the keyboard controls no longer show in the More tab',
+  ]],
   ['28 Nov 2026', [
     'On a computer you can now change the keys (More > Keyboard controls) and move & resize the speed meter, map, place, lap and hit message (More > Move & resize controls)',
     'The More tab now says who made the game, at the very bottom',
