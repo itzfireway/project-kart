@@ -476,11 +476,12 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-11-30.1';
+const BUILD = '2026-11-30.2';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
   ['30 Nov 2026', [
+    'Mega kart 💪 now makes you 1.1x faster while you are big',
     'Phones: the keyboard controls no longer show in the More tab',
   ]],
   ['28 Nov 2026', [
@@ -2986,7 +2987,7 @@ const INK_TIME = 5;
 // Freeze: turns the single closest opponent (however far away) into a block of ice for a moment. A coin does nothing in a single race, but in a Grand Prix it's worth 1 bonus point.
 const FREEZE_TIME = 2.5;
 // Mega kart: grow big and heavy for a while. Ram another kart to knock it aside and slow it down for a bit.
-const MEGA_TIME = 8, MEGA_SIZE = 1.7, SLOW_TIME = 2.5, SLOW_SPEED = .75;
+const MEGA_TIME = 8, MEGA_SIZE = 1.7, MEGA_SPEED = 1.1, SLOW_TIME = 2.5, SLOW_SPEED = .75;
 // How close (centre to centre) counts as a mega kart touching someone. Generous on purpose: a big kart is long, and
 // online the other kart is drawn slightly in the past, so just brushing it should count.
 const MEGA_REACH = 5.6;
@@ -3853,7 +3854,7 @@ function stepKart(k, h) {
 
   // Drifting costs a little top speed (up to 8% once fully sideways). Speed pads lift your top speed to 115% for a
   // few seconds rather than kicking you forward, and once they wear off you ease back down to normal.
-  const top = k.top * (k.ai ? k.topMul * k.rubber : 1) * (onRoad || k.starT > 0 || k.hopY > .5 ? 1 : k.grass) * (k.boostT > 0 ? 1.3 : k.trickB > 0 ? TRICK_SPEED : 1) * (k.starT > 0 ? 1.15 : 1) * (k.zapT > 0 ? .72 : 1) * (k.slowT > 0 ? SLOW_SPEED : 1) * (k.soakT > 0 ? SOAK_SPEED : 1)
+  const top = k.top * (k.ai ? k.topMul * k.rubber : 1) * (onRoad || k.starT > 0 || k.hopY > .5 ? 1 : k.grass) * (k.boostT > 0 ? 1.3 : k.trickB > 0 ? TRICK_SPEED : 1) * (k.starT > 0 ? 1.15 : 1) * (k.megaT > 0 ? MEGA_SPEED : 1) * (k.zapT > 0 ? .72 : 1) * (k.slowT > 0 ? SLOW_SPEED : 1) * (k.soakT > 0 ? SOAK_SPEED : 1)
     * (k.padT > 0 ? PAD_SPEED : 1) * (k.drift ? 1 - .08 * smooth(0, 1, k.driftIn) : 1);
   const accel = k.accel * (k.boostT > 0 || k.starT > 0 ? 3 : k.trickB > 0 ? 2 : k.padT > 0 ? 1.8 : 1);
   if (k.throttle) k.v += k.v < top ? accel * (1.08 - Math.max(0, k.v) / top) * h : -(onRoad ? 7 : 12) * h;
@@ -4906,7 +4907,7 @@ const ITEM_GUIDE = {
   shield: ['A bubble around your kart for 10 seconds. It blocks the next hit and then pops.', 'Turn it on when a rocket is coming, or before you drive past oil.', 'It only blocks one hit.'],
   star: ['Superstar! For 7 seconds you go faster, can\'t be hurt, don\'t slow down on grass, and flatten any kart you touch.', 'Use it to catch up, or to barge through a crowd of karts.', 'Mostly comes to racers near the back.'],
   zap: ['Zaps every other racer. They spin out and go slower for 3.5 seconds.', 'Use it straight away to catch up with the pack.', 'Only racers near the back get it. A shield, superstar or ghost mode stops it.'],
-  mega: ['Your kart grows big and heavy for 8 seconds. Driving into anyone knocks them aside and slows them down.', 'Use it when other karts are close by, then ram them.', 'A shield stops the knock. Superstars and other mega karts can\'t be knocked.'],
+  mega: ['Your kart grows big and heavy for 8 seconds, with 10% more top speed. Driving into anyone knocks them aside and slows them down.', 'Use it when other karts are close by, then ram them.', 'A shield stops the knock. Superstars and other mega karts can\'t be knocked.'],
   freeze: ['Freezes the closest racer, wherever they are, in a block of ice for 2.5 seconds.', 'Use it on someone right next to you, or to stop the racer just ahead.', 'A shield, superstar or ghost mode stops it. If someone\'s decoy is closer, the decoy breaks instead.'],
   coin: ['Does nothing in a single race. In a Grand Prix it\'s worth 1 bonus point.', 'In a Grand Prix, use it any time to bank the point.', 'Can be stolen before you use it.'],
   steal: ['Takes an item from the closest racer and gives it to you.', 'Use it when someone close by has a good item.', 'A shield, superstar or ghost mode stops it. A decoy fools it. You get nothing if they have nothing.'],
