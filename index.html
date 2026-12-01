@@ -476,11 +476,12 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-12-01.1';
+const BUILD = '2026-12-01.2';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
   ['1 Dec 2026', [
+    'Coral Tunnel looks much better: clear blue sea with foam on the beach, sunbeams and rippling light underwater, glowing tunnel rings, coral gardens, swaying kelp, jellyfish, new fish, sharks, rays, turtles and a whale, plus shipwrecks, ruins and treasure to spot',
     'Frosty Peaks looks much better: craggy snowy mountains, blue shadows and sparkling snow, snow-covered pines, log cabins with smoking chimneys, ice crystals, snow on the barriers and a cracked frozen lake',
     'Neon City looks much better: glowing road edges and barriers, neon arches, shop signs, new buildings, damp shiny roads, searchlights and flying traffic (on computers the neon glows even more)',
   ]],
@@ -1912,8 +1913,8 @@ const THEMES = {
   },
   sea: {
     ground: [0xe6d19c, 0xf5e7bf], edge: 0xcbb284, shore: 0xe6d19c, outer: 0x2f7f93, kerb: ['#18b6c9', '#f6f6f2'], wall: ['#1798d6', '#f4f4f0'],
-    skyTop: 0x1f7fe0, skyHor: 0xc9ecf7, field: 0x2a9fc0, fog: [0xc9ecf7, 200, 950], fogStorm: 0x5f6f7c, skyStorm: [.36, .4, .47], cloud: [1, 1, 1],
-    hemi: [0xe2f4ff, 0xc9b98a, .66], sun: [0xfff3dc, 1.08],
+    skyTop: 0x174f92, skyHor: 0x5f93ad, field: 0x2a6478, fog: [0x9ddcf5, 380, 1900], fogStorm: 0x5f6f7c, skyStorm: [.36, .4, .47], cloud: [1, 1, 1],
+    hemi: [0xbfe4ff, 0xc9b98a, .58], sun: [0xffe9c4, 1.12], sunDir: [70, 105, 48],
   },
 };
 
@@ -2232,6 +2233,13 @@ function stripGlow() {
   t.wrapS = THREE.ClampToEdgeWrapping;
   return t;
 }
+// Added light has to fade to nothing in fog (normal fog would add the fog's colour on top instead)
+function fadeInFog(mat) {
+  mat.fog = true;
+  mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.rgb *= 1. - smoothstep(fogNear, fogFar * .8, fogDepth);'); };
+  mat.customProgramCacheKey = () => 'fadeInFog';
+  return mat;
+}
 const lightMat = (map, color, opacity) => new THREE.MeshBasicMaterial({ map, color: srgb(color), opacity: Math.min(1, opacity * 1.25), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 // Damp patches: the darker parts of this picture are smoother, so they mirror more of the city lights
 function dampMap(rnd) {
@@ -2403,7 +2411,7 @@ const bloom = (() => {
     s += (texture2D(t, vUv + dir * 1.385).rgb + texture2D(t, vUv - dir * 1.385).rgb) * .316;
     s += (texture2D(t, vUv + dir * 3.231).rgb + texture2D(t, vUv - dir * 3.231).rgb) * .0703;
     gl_FragColor = vec4(s, 1.); }`, { dir: { value: new THREE.Vector2() } });
-  const mix = pass('uniform sampler2D t2; void main() { gl_FragColor = vec4(texture2D(t, vUv).rgb * .55 + texture2D(t2, vUv).rgb * .75, 1.); }', { t2: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true });
+  const mix = pass('uniform sampler2D t2; uniform float amount; void main() { gl_FragColor = vec4((texture2D(t, vUv).rgb * .55 + texture2D(t2, vUv).rgb * .75) * amount, 1.); }', { t2: { value: null }, amount: { value: 1 } }, { blending: THREE.AdditiveBlending, transparent: true });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pick);
   quad.frustumCulled = false; sc.add(quad);
   const draw = (mat, from, to) => { quad.material = mat; mat.uniforms.t.value = from; renderer.setRenderTarget(to); renderer.render(sc, cam); };
@@ -2414,8 +2422,9 @@ const bloom = (() => {
   const free = () => { for (const t of [grab, a, b, c, d]) t?.dispose(); grab = a = b = c = d = null; W = H = 0; };
   return {
     free,
-    render(dt) {
-      if (!on) return;
+    // amount: how strong the glow is. At 0 nothing is drawn.
+    render(dt, amount = 1) {
+      if (!on || amount < .01) return;
       // Give it a couple of seconds to settle, then switch off if most frames are taking too long
       if (++frames > 120) { slow = slow * .98 + (dt > 1 / 38 ? .02 : 0); if (slow > .7) { on = false; free(); return; } }
       renderer.getDrawingBufferSize(size);
@@ -2433,7 +2442,7 @@ const bloom = (() => {
       draw(pick, grab, a); smear(a, b, a.width, a.height, 1);
       blur.uniforms.dir.value.set(1 / a.width, 0); draw(blur, a.texture, c);
       smear(c, d, c.width, c.height, 1); smear(c, d, c.width, c.height, 1.8);
-      mix.uniforms.t2.value = c.texture;
+      mix.uniforms.t2.value = c.texture; mix.uniforms.amount.value = amount;
       draw(mix, a.texture, null);
       renderer.autoClear = auto;
     },
@@ -2448,6 +2457,7 @@ function disposeWorld() {
     for (const m of [].concat(o.material || [])) { for (const k of ['map', 'emissiveMap', 'normalMap', 'roughnessMap']) m[k]?.dispose(); m.dispose(); }
   });
   world.scene.environment?.dispose();
+  world.sea?.free();
   bloom.free();
   world = null;
 }
@@ -2521,6 +2531,7 @@ function buildWorld() {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.computeVertexNormals();
   if (SNOW) shadeSnow(geo);
+  if (SEA) shadeSeabed(geo);
   // Grass: thousands of little blades in slightly different shades, multiplied by the terrain colours
   const grassTex = SNOW ? canvasTex(512, 512, (x, W, H) => {
     // Snow: soft drifts with a few glittering crystals
@@ -2563,7 +2574,7 @@ function buildWorld() {
       for (const ox of [0, W]) for (const oy of [0, H]) { x.beginPath(); x.moveTo(px - ox, py - oy); x.lineTo(px - ox + lean, py - oy - len); x.stroke(); }
     }
   }, 40, 40);
-  const terrain = new THREE.Mesh(geo, SNOW ? snowMaterial(grassTex) : lam({ map: grassTex, vertexColors: true }));
+  const terrain = new THREE.Mesh(geo, SNOW ? snowMaterial(grassTex) : SEA ? underwater(lam({ map: grassTex, vertexColors: true }), { light: .8 }) : lam({ map: grassTex, vertexColors: true }));
   terrain.receiveShadow = true;
   w.add(terrain);
   const outer = new THREE.Mesh(new THREE.CircleGeometry(1100, 48), lam({ color: lin(LOOK.outer) }));
@@ -2618,6 +2629,7 @@ function buildWorld() {
     }
   });
   const road = new THREE.MeshStandardMaterial({ map: roadTex, roughness: .9, metalness: 0, envMapIntensity: .4 });
+  if (SEA) underwater(road, { light: .14 });
   // Neon City: damp tarmac that mirrors the lights, and glowing lines (blue on one edge, pink on the other)
   if (CITY) {
     road.roughnessMap = dampMap(rnd2);
@@ -2915,7 +2927,7 @@ function buildWorld() {
   const sky = new THREE.SphereGeometry(1000, 24, 12), sp = sky.attributes.position, sc = [], top = new THREE.Color(LOOK.skyTop), hor = new THREE.Color(LOOK.skyHor);
   for (let i = 0; i < sp.count; i++) { c.copy(hor).lerp(top, Math.pow(clamp(sp.getY(i) / 450, 0, 1), .6)); sc.push(c.r, c.g, c.b); }
   sky.setAttribute('color', new THREE.Float32BufferAttribute(sc, 3));
-  w.add(new THREE.Mesh(SNOW ? paintedSky(snowSky, sunDir) : CITY ? paintedSky(citySky, sunDir) : sky, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, toneMapped: false })));
+  w.add(new THREE.Mesh(SNOW ? paintedSky(snowSky, sunDir) : CITY ? paintedSky(citySky, sunDir) : SEA ? paintedSky(seaSky, sunDir) : sky, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, toneMapped: false })));
   const skyMat = w.children[w.children.length - 1].material;
   const puff = canvasTex(128, 128, (x, W) => {
     for (let i = 0; i < 26; i++) {
@@ -2934,7 +2946,7 @@ function buildWorld() {
   }
   // Don't tile: with tiling, the blurrier copies phones use for far-away things mix in the opposite edge, drawing faint boxes round clouds
   puff.wrapS = puff.wrapT = THREE.ClampToEdgeWrapping;
-  const cloudMat = new THREE.SpriteMaterial({ map: puff, fog: false, depthWrite: false, opacity: CITY ? .5 : .9, toneMapped: !SNOW });
+  const cloudMat = new THREE.SpriteMaterial({ map: puff, fog: false, depthWrite: false, opacity: CITY ? .5 : .9, toneMapped: !SNOW && !SEA });
   for (let i = 0; i < (SNOW ? 30 : CITY ? 12 : 22); i++) {
     const s = new THREE.Sprite(cloudMat);
     const a = rnd() * 6.3, r = 280 + rnd() * 460;
@@ -3056,7 +3068,7 @@ function buildWorld() {
   if (SNOW) { buildSnowmen(w, snowmen); updates.push(buildSnowScenery(w, rnd2, nearStand, cabins, puff)); }
   if (CITY) { updates.push(buildCity(w, rnd, nearStand, lam, size, dot)); updates.push(buildNeon(w, rnd2, dot)); }
   if (DESERT) buildDesert(w, rnd, nearStand, lam, spots);
-  const sea = SEA ? buildSea(w, rnd, nearStand, lam, ripple, dot) : null;
+  const sea = SEA ? buildSea(w, rnd, nearStand, lam, dot, sunDir) : null;
 
   buildRamps(w);
   const look = {
@@ -3064,7 +3076,7 @@ function buildWorld() {
     fog: new THREE.Color(LOOK.fog[0]), fogStorm: new THREE.Color(LOOK.fogStorm), fogNear: LOOK.fog[1], fogFar: LOOK.fog[2], fogCut: LOOK.fogCut || [.72, .62], sun: LOOK.sun[1], hemi: LOOK.hemi[2],
     sunDir, roadRough: LOOK.roadRough ?? .9, roadEnv: LOOK.roadEnv ?? .4,
   };
-  world = { track: TRACK_ID, look, flakes, sea, scene: w, sun, sunGlow, ripple, padTex, skyMat, cloudMat, stormMat, storm, hemi, road, rain, dropPos, dropGeo, DROPS, wet: 0, bolt: 0, nextBolt: 6, partPos, partCol, partGeo, parts, next: 0, blocks: buildBlocks(w), kit: buildFxKit(), update: (dt, t) => { for (const f of updates) f(dt, t); }, bloom: CITY };
+  world = { track: TRACK_ID, look, flakes, sea, scene: w, sun, sunGlow, ripple, padTex, skyMat, cloudMat, stormMat, storm, hemi, road, rain, dropPos, dropGeo, DROPS, wet: 0, bolt: 0, nextBolt: 6, partPos, partCol, partGeo, parts, next: 0, blocks: buildBlocks(w), kit: buildFxKit(), update: (dt, t) => { for (const f of updates) f(dt, t); }, bloom: CITY || SEA };
 }
 
 // A few snowmen watching from beyond the wall, spread out so they don't bunch up
@@ -3173,7 +3185,343 @@ function buildDesert(w, rnd, nearStand, lam, spots) {
 }
 
 // Coral Tunnel: the sea itself, the glass tunnel, palms and umbrellas on the beach, and coral, kelp, fish and bubbles below
-function buildSea(w, rnd, nearStand, lam, ripple, dot) {
+// ---------- Coral Tunnel ----------
+// Everything that moves in the water shares this clock. dim goes from 1 in sunshine towards 0 in a storm.
+const SEA_T = { value: 0 }, SEA_DIM = { value: 1 };
+// The net of bright wobbly lines sunlight makes after passing through waves
+const CAUSTIC_GLSL = `
+  uniform float seaT; uniform float seaDim;
+  float caustic(vec2 p) {
+    p += .5 * vec2(sin(p.y * .63 + seaT * .5), sin(p.x * .57 - seaT * .43));
+    float a = abs(sin(p.x * 1.1 + 1.6 * sin(p.y * .7 + seaT * .6)));
+    float b = abs(sin(p.y * 1.2 + 1.5 * sin(p.x * .8 - seaT * .5)));
+    float c = abs(sin((p.x + p.y) * .75 + 1.4 * sin((p.x - p.y) * .6 + seaT * .4)));
+    return pow(1. - min(a, min(b, c)), 7.);
+  }`;
+// Adds rippling light to a material, only on things below the surface. Optionally makes it move and glow a little:
+// sway (plants bend more towards the top), swim (a fish's tail beats) or flap (wings and flippers).
+function underwater(mat, { light = .5, glow = 0, move = '' } = {}) {
+  const bend = {
+    sway: 'float sw = max(0., position.y); float ph = seaT * 1.1 + instanceMatrix[3].x * .3 + instanceMatrix[3].z * .2; transformed.x += sin(ph + sw * .9) * sw * .13; transformed.z += cos(ph * .8 + sw) * sw * .09;',
+    swim: 'transformed.z += sin(seaT * 8. + position.x * 2.2 + instanceMatrix[3].y * 5.) * .16 * smoothstep(.5, -1.6, position.x);',
+    flap: 'transformed.y += sin(seaT * 1.9 - abs(position.z) * .9 + instanceColor.r * 40.) * pow(abs(position.z), 1.4) * .3;',
+  }[move] || '';
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.seaT = SEA_T; sh.uniforms.seaDim = SEA_DIM;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float seaT; varying vec3 vSeaPos;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        ${bend}
+        vec4 seaP = vec4(transformed, 1.);
+        #ifdef USE_INSTANCING
+          seaP = instanceMatrix * seaP;
+        #endif
+        vSeaPos = (modelMatrix * seaP).xyz;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSeaPos;\n' + CAUSTIC_GLSL)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * ${glow.toFixed(3)};`)
+      .replace('#include <tonemapping_fragment>', `
+        float seaIn = smoothstep(-.6, -3.5, vSeaPos.y);
+        if (seaIn > 0.) gl_FragColor.rgb += (gl_FragColor.rgb * 1.5 + vec3(.05, .13, .15)) * caustic(vSeaPos.xz * .85 + vSeaPos.y * .3) * seaIn * seaDim * ${light.toFixed(3)} * smoothstep(95., 25., length(cameraPosition - vSeaPos));
+        #include <tonemapping_fragment>`);
+  };
+  mat.customProgramCacheKey = () => `sea|${light}|${glow}|${move}`;
+  return mat;
+}
+const reefMat = (move, opt = {}) => underwater(new THREE.MeshLambertMaterial({ vertexColors: true, ...opt }), { light: .6, glow: .26, move });
+// A ShaderMaterial that gets the same fog as everything else
+function seaShader(vertexShader, fragmentShader, uniforms, opt) {
+  const m = new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: THREE.UniformsUtils.clone(THREE.UniformsLib.fog), fog: true, ...opt });
+  Object.assign(m.uniforms, { seaT: SEA_T, seaDim: SEA_DIM }, uniforms);
+  return m;
+}
+function seaSky(c, up, toSun) {
+  const deep = new THREE.Color(0x1668c9), mid = new THREE.Color(0x58b4ee), low = new THREE.Color(0xc4ecf6);
+  if (up < .25) c.copy(low).lerp(mid, smooth(0, .25, up)); else c.copy(mid).lerp(deep, smooth(.25, .95, up));
+  c.lerp(new THREE.Color(0xfffaea), Math.pow(toSun, 9) * .8);
+}
+// Colours the ground: damp sand at the waterline, paler ripples on the seabed, and bare rock on the underwater cliffs
+function shadeSeabed(geo) {
+  const col = geo.attributes.color, w = GRID + 1, c = new THREE.Color(), rock = srgb(0x3f6472), rock2 = srgb(0x587b80), wet = srgb(0xb8925c), bed = srgb(0xcbd9b4), moss = srgb(0x5d9a86);
+  for (let b = 0; b < w; b++) for (let a = 0; a < w; a++) {
+    const i = b * w + a, h = GROUND[i], x = a * CELL - HALF, z = b * CELL - HALF;
+    const dx = GROUND[b * w + Math.min(GRID, a + 1)] - GROUND[b * w + Math.max(0, a - 1)], dz = GROUND[Math.min(GRID, b + 1) * w + a] - GROUND[Math.max(0, b - 1) * w + a];
+    const slope = Math.hypot(dx, dz) / (CELL * 2), n = bumpNoise(x * .09, z * .09) * .7 + bumpNoise(x * .3 + 5, z * .3) * .3;
+    c.setRGB(col.getX(i), col.getY(i), col.getZ(i));
+    c.lerp(wet, smooth(1.5, .2, h) * smooth(-2.5, 0, h) * .7);
+    const under = smooth(1, 7, -h);
+    c.lerp(bed, under * .7).lerp(moss, under * smooth(.5, .8, n) * .55);
+    c.lerp(n > .5 ? rock : rock2, smooth(.5, .85, slope + (n - .5) * .5) * smooth(0, 4, -h) * .92);
+    col.setXYZ(i, c.r, c.g, c.b);
+  }
+}
+// ---------- Shapes for the reef and its animals ----------
+// Every shape is painted with its own colours, which the colour of each copy then tints.
+function painted(geos) {   // [[geometry, colour or (x, y, z) => colour], ...] joined into one geometry
+  const pos = [], nor = [], col = [];
+  for (const [geo, paint] of geos) {
+    const g = geo.index ? geo.toNonIndexed() : geo, p = g.attributes.position, n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) {
+      const c = typeof paint === 'function' ? paint(p.getX(i), p.getY(i), p.getZ(i)) : paint;
+      pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); col.push(c.r, c.g, c.b);
+    }
+    if (g !== geo) g.dispose();
+    geo.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  for (const [k, v] of [['position', pos], ['normal', nor], ['color', col]]) out.setAttribute(k, new THREE.Float32BufferAttribute(v, 3));
+  return out;
+}
+const grey = v => new THREE.Color(v, v, v);
+// A flat shape from a list of [x, y, z] triangles, visible from both sides when the material is
+function flatShape(tris) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(2), 3));
+  g.computeVertexNormals();
+  return g;
+}
+// A smooth body along x. rings is a list of [x, half height, half width, centre y], from the nose to the tail.
+function bodyShape(rings, sides = 10) {
+  const pos = [], idx = [];
+  for (const [x, h, wd, y = 0] of rings) for (let s = 0; s < sides; s++) { const a = s / sides * Math.PI * 2; pos.push(x, y + Math.sin(a) * h, Math.cos(a) * wd); }
+  for (let r = 0; r < rings.length - 1; r++) for (let s = 0; s < sides; s++) {
+    const a = r * sides + s, b = r * sides + (s + 1) % sides;
+    idx.push(a, a + sides, b, b, a + sides, b + sides);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+const eyes = (x, y, z, r) => [-1, 1].map(s => [new THREE.OctahedronGeometry(r, 0).translate(x, y, s * z), grey(.02)]);
+const SEA_SHAPES = {
+  // A reef fish with two pale bands, a forked tail and fins. striped = false gives a plain one with a pale belly.
+  fish(striped) {
+    const body = bodyShape([[1.05, .03, .03], [.85, .22, .13], [.5, .42, .21], [.1, .5, .24], [-.35, .4, .18], [-.75, .2, .09], [-1, .12, .04]]);
+    const fin = grey(.6), V = (...t) => flatShape(t);
+    return painted([
+      [body, (x, y) => striped ? (Math.abs(x - .45) < .16 || Math.abs(x + .35) < .16 ? grey(1.9) : grey(.85)) : grey(y < -.12 ? 1.6 : y > .25 ? .45 : .9)],
+      [V([[-.9, 0, 0], [-1.65, .55, 0], [-1.35, 0, 0]], [[-.9, 0, 0], [-1.35, 0, 0], [-1.65, -.55, 0]]), fin],
+      [V([[.45, .4, 0], [-.15, .85, 0], [-.6, .25, 0]], [[.1, -.45, 0], [-.45, -.75, 0], [-.5, -.28, 0]]), fin],
+      [V([[.35, -.05, .2], [-.15, -.3, .5], [0, 0, .22]], [[.35, -.05, -.2], [0, 0, -.22], [-.15, -.3, -.5]]), fin],
+      ...eyes(.72, .1, .15, .07),
+    ]);
+  },
+  shark() {
+    const body = bodyShape([[1.5, .02, .02, .04], [1.3, .1, .12, .03], [.9, .2, .22], [.35, .27, .25], [-.3, .23, .19], [-.9, .12, .09, .02], [-1.35, .05, .03, .04]], 12);
+    const top = grey(.75), V = (...t) => flatShape(t);
+    return painted([
+      [body, (x, y) => y < -.05 ? grey(2) : top],
+      [V([[.25, .22, 0], [-.12, .72, 0], [-.22, .2, 0]], [[-.85, .12, 0], [-1.02, .26, 0], [-1.05, .1, 0]]), top],
+      [V([[-1.2, .04, 0], [-1.85, .72, 0], [-1.45, .06, 0]], [[-1.2, .04, 0], [-1.45, .06, 0], [-1.68, -.32, 0]]), top],
+      [V([[.6, -.08, .18], [-.1, -.25, .95], [.1, -.1, .2]], [[.6, -.08, -.18], [.1, -.1, -.2], [-.1, -.25, -.95]]), top],
+      ...eyes(1.12, .08, .15, .035),
+    ]);
+  },
+  whale() {
+    const body = bodyShape([[1.7, .05, .08, .02], [1.55, .24, .26, .02], [1.1, .4, .42], [.4, .47, .46], [-.4, .36, .34, .03], [-1.1, .17, .15, .08], [-1.6, .06, .07, .1]], 16);
+    const skin = grey(.8), V = (...t) => flatShape(t);
+    return painted([
+      [body, (x, y, z) => y < -.12 ? grey(x > 0 && Math.round(z * 22) % 2 ? 1.5 : 2.1) : skin],
+      [V([[-1.5, .1, 0], [-2.2, .14, .85], [-1.95, .12, 0]], [[-1.5, .1, 0], [-1.95, .12, 0], [-2.2, .14, -.85]]), skin],
+      [V([[.85, -.15, .36], [.05, -.35, 1.2], [.4, -.2, .4]], [[.85, -.15, -.36], [.4, -.2, -.4], [.05, -.35, -1.2]]), skin],
+      [V([[-.55, .34, 0], [-.95, .52, 0], [-.95, .2, 0]]), skin],
+      ...eyes(1.2, -.06, .39, .04),
+    ]);
+  },
+  ray() {
+    const wing = [], K = 6;
+    const edge = (f, lead) => [lead ? .9 - f * f * .95 : -.75 + f * .55, .12 * (1 - f), f * 1.7];
+    for (const s of [1, -1]) for (let k = 0; k < K; k++) {
+      const q = [edge(k / K, 1), edge((k + 1) / K, 1), edge(k / K, 0), edge((k + 1) / K, 0)].map(([x, y, z]) => [x, y, z * s]);
+      const t = s > 0 ? [[q[0], q[2], q[1]], [q[1], q[2], q[3]]] : [[q[0], q[1], q[2]], [q[1], q[3], q[2]]];
+      wing.push(...t, ...t.map(v => v.map(([x, y, z]) => [x, -y * .6 - .02, z]).reverse()));
+    }
+    return painted([
+      [flatShape(wing), (x, y, z) => y < -.01 ? grey(2.2) : grey(Math.sin(x * 9) * Math.sin(z * 8) > .5 ? 1.5 : .7)],
+      [new THREE.ConeGeometry(.05, 2.2, 5).rotateZ(Math.PI / 2).translate(-1.75, .02, 0), grey(.45)],
+      ...[-.25, .25].map(z => [new THREE.ConeGeometry(.08, .5, 5).rotateZ(-Math.PI / 2).translate(1.05, .02, z), grey(.6)]),
+    ]);
+  },
+  turtle() {
+    const shell = new THREE.SphereGeometry(1, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, .5, .82), skin = new THREE.Color(.75, 1.2, .55), V = (...t) => flatShape(t);
+    const fins = [];
+    for (const s of [1, -1]) {
+      fins.push([[.65, .02, .45 * s], [-.1, -.02, 1.75 * s], [.15, .02, .6 * s]], [[.65, .02, .45 * s], [.25, 0, 1.6 * s], [-.1, -.02, 1.75 * s]]);
+      fins.push([[-.65, .02, .4 * s], [-1.3, 0, .85 * s], [-.85, .02, .2 * s]]);
+    }
+    return painted([
+      [shell, (x, y, z) => { const k = Math.abs(Math.sin(x * 5)) < .28 || Math.abs(Math.sin(z * 5 + .8)) < .25; return k ? new THREE.Color(1.5, 1.2, .6) : new THREE.Color(.55, .42, .2); }],
+      [new THREE.SphereGeometry(1, 14, 4).scale(.98, .14, .8), new THREE.Color(1.8, 1.6, 1)],
+      [new THREE.SphereGeometry(.3, 8, 6).scale(1.2, .85, .9).translate(1.15, .12, 0), skin],
+      [V(...fins), skin],
+      ...eyes(1.35, .2, .2, .05),
+    ]);
+  },
+  jelly() {
+    const arms = [], K = 9;
+    for (let k = 0; k < K; k++) {
+      const a = k / K * Math.PI * 2, r = k % 2 ? .62 : .3, len = k % 2 ? 2.6 : 1.9, cs = Math.cos(a), sn = Math.sin(a);
+      for (let n = 0; n < 5; n++) {
+        const at = f => [cs * (r + Math.sin(f * 7 + k) * .12), -f * len, sn * (r + Math.cos(f * 6 + k) * .12)], p = at(n / 5), q = at((n + 1) / 5), t = .05 * (1 - n / 5) + .012;
+        const A = [p[0] - sn * t, p[1], p[2] + cs * t], B = [p[0] + sn * t, p[1], p[2] - cs * t], C = [q[0] - sn * t * .8, q[1], q[2] + cs * t * .8], D = [q[0] + sn * t * .8, q[1], q[2] - cs * t * .8];
+        arms.push([A, B, C], [B, D, C]);
+      }
+    }
+    return painted([
+      [new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI * .56).scale(1, .85, 1), (x, y) => grey(y < .05 ? 1.7 : .55 + .35 * (1 - y))],
+      [new THREE.SphereGeometry(.45, 8, 6).scale(1, .6, 1).translate(0, .25, 0), grey(1.6)],
+      [flatShape(arms), grey(.9)],
+    ]);
+  },
+  // Coral that forks again and again, like a little tree
+  branching(rnd, thick = .2) {
+    const parts = [], up = new THREE.Vector3(0, 1, 0);
+    const grow = (p, d, len, r, n) => {
+      const g = new THREE.CylinderGeometry(r * .68, r, len, n > 1 ? 4 : 6, 1, true).translate(0, len / 2, 0), end = p.clone().addScaledVector(d, len);
+      g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(up, d))); g.translate(p.x, p.y, p.z);
+      parts.push([g, (x, y) => grey(.5 + clamp(y / 2.6, 0, 1) * .9)]);
+      if (n >= 3) { parts.push([new THREE.OctahedronGeometry(r * 1.05, 0).translate(end.x, end.y, end.z), grey(1.9)]); return; }
+      const kids = n ? 2 : 4, spin = rnd() * 6;
+      for (let k = 0; k < kids; k++) {
+        const a = spin + k / kids * Math.PI * 2, dir = new THREE.Vector3(Math.cos(a) * .75, 0, Math.sin(a) * .75).add(d).add(new THREE.Vector3(0, .25, 0)).normalize();
+        grow(end, dir, len * (.72 + rnd() * .2), r * .7, n + 1);
+      }
+    };
+    grow(new THREE.Vector3(0, -.15, 0), up.clone(), .85, thick, 0);
+    return painted(parts);
+  },
+  // A round coral with winding ridges all over it
+  brain() {
+    const g = new THREE.IcosahedronGeometry(1, TOUCH ? 3 : 4), p = g.attributes.position, v = new THREE.Vector3();
+    const ridge = q => Math.abs(Math.sin(q.x * 7 + Math.sin(q.y * 6 + q.z * 3) * 1.7 + Math.sin(q.z * 8) * .8));
+    const keep = [];
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).normalize(); const k = ridge(v); keep.push(k); v.multiplyScalar(.93 + k * .09); p.setXYZ(i, v.x, v.y, v.z); }
+    g.computeVertexNormals();
+    const n = g.attributes.normal;   // rounder shading than flat triangles
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).normalize(); n.setXYZ(i, v.x * .65 + n.getX(i) * .35, v.y * .65 + n.getY(i) * .35, v.z * .65 + n.getZ(i) * .35); }
+    let i = 0;
+    return painted([[g, () => grey(.42 + keep[i++] * .85)]]);
+  },
+  sponge(rnd) {
+    const parts = [];
+    for (let k = 0; k < 5; k++) {
+      const a = k * 1.3, r = k ? .5 : 0, h = 1.2 + rnd() * 1.4, x = Math.cos(a) * r, z = Math.sin(a) * r, lean = k ? .16 : 0;
+      const place = g => g.rotateZ(-Math.cos(a) * lean).rotateX(Math.sin(a) * lean).translate(x, -.1, z);
+      parts.push([place(new THREE.CylinderGeometry(.36, .22, h, 9, 1, true).translate(0, h / 2, 0)), (px, y) => grey(.55 + clamp(y / 2.4, 0, 1) * .75)]);
+      parts.push([place(new THREE.TorusGeometry(.33, .07, 5, 10).rotateX(Math.PI / 2).translate(0, h, 0)), grey(1.7)]);
+      parts.push([place(new THREE.CircleGeometry(.31, 9).rotateX(-Math.PI / 2).translate(0, h - .12, 0)), grey(.08)]);
+    }
+    return painted(parts);
+  },
+  // Flat plates stacked on a stalk
+  table(rnd) {
+    const parts = [[new THREE.CylinderGeometry(.2, .42, 1.3, 7).translate(0, .6, 0), grey(.5)]];
+    for (const [y, r] of [[.75, 1], [1.25, 1.55]]) parts.push([new THREE.CylinderGeometry(r, r * .55, .24, 15).translate(rnd() * .3, y, rnd() * .3), (x, py, z) => grey(Math.hypot(x, z) > r * .8 ? 1.7 : .75)]);
+    return painted(parts);
+  },
+  anemone() {
+    const parts = [[new THREE.CylinderGeometry(.5, .62, .5, 9).translate(0, .2, 0), grey(.5)]];
+    for (let k = 0; k < 19; k++) {
+      const a = k * 2.4, r = Math.sqrt(k / 19), g = new THREE.CylinderGeometry(.035, .075, 1.05, 4, 1, true).translate(0, .52, 0).rotateZ(-r * .75).rotateY(-a).translate(Math.cos(a) * r * .42, .4, Math.sin(a) * r * .42);
+      parts.push([g, (x, y) => grey(y > 1.05 ? 2 : .75)]);
+    }
+    return painted(parts);
+  },
+  // A long ribbon leaf with crinkled edges (kelp), one metre tall before it's stretched
+  kelp() {
+    const tris = [], K = 10, at = (f, s) => [s * (.5 * Math.sin(Math.PI * Math.min(1, f * .85 + .13))) + Math.sin(f * 9) * .1, f * 6, Math.sin(f * 12 + s) * .16];
+    for (let k = 0; k < K; k++) { const a = k / K, b = (k + 1) / K; tris.push([at(a, -1), at(a, 1), at(b, -1)], [at(a, 1), at(b, 1), at(b, -1)]); }
+    return painted([[flatShape(tris), (x, y) => grey(.45 + y / 6 * .95)]]);
+  },
+  grass(rnd) {
+    const tris = [];
+    for (let k = 0; k < 8; k++) { const a = k * .8, r = .12 + rnd() * .3, h = .7 + rnd() * .9, x = Math.cos(a) * r, z = Math.sin(a) * r; tris.push([[x - .06, 0, z], [x + .06, 0, z], [x * 1.9, h, z * 1.9]]); }
+    return painted([[flatShape(tris), (x, y) => grey(.45 + y * .7)]]);
+  },
+  star() {
+    const tris = [];
+    for (let k = 0; k < 10; k++) { const P = n => { const a = n / 10 * Math.PI * 2, r = n % 2 ? .38 : 1; return [Math.cos(a) * r, .03, Math.sin(a) * r]; }; tris.push([[0, .24, 0], P(k + 1), P(k)]); }
+    return painted([[flatShape(tris), (x, y) => grey(y > .1 ? 1.6 : .8)]]);
+  },
+  // A palm leaf that droops towards its tip, with leaflets down both sides
+  frond() {
+    const tris = [], K = 9, mid = f => [-(f * f) * 2.3, f * 5, 0];
+    for (let k = 0; k < K; k++) {
+      const a = mid(k / K), b = mid((k + 1) / K), wide = 1.15 * Math.sin(Math.PI * Math.min(1, (k + 1.2) / (K + 1.2)));
+      for (const s of [-1, 1]) { const tip = [b[0] - .28, b[1] + .12, s * wide]; tris.push(s > 0 ? [a, tip, b] : [a, b, tip]); }
+    }
+    return painted([[flatShape(tris), (x, y, z) => grey(Math.abs(z) < .05 ? 1.35 : .75)]]);
+  },
+};
+// Coral fans are a lacy picture on a flat shape
+function fanTexture(rnd) {
+  const t = canvasTex(256, 256, (x, W, H) => {
+    x.clearRect(0, 0, W, H); x.lineCap = 'round';
+    const grow = (px, py, a, len, wd) => {
+      if (len < 7) return;
+      const nx = px + Math.cos(a) * len, ny = py + Math.sin(a) * len;
+      x.strokeStyle = wd > 6 ? '#b8b8b8' : '#fff'; x.lineWidth = wd; x.beginPath(); x.moveTo(px, py); x.lineTo(nx, ny); x.stroke();
+      for (const s of [-1, 1]) grow(nx, ny, a + s * (.2 + rnd() * .3), len * (.76 + rnd() * .12), Math.max(2.6, wd * .72));
+    };
+    grow(W / 2, H - 4, -Math.PI / 2 - .32, 44, 11); grow(W / 2, H - 4, -Math.PI / 2 + .32, 44, 11); grow(W / 2, H - 4, -Math.PI / 2, 48, 11);
+  });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+function bubbleTexture() {
+  return canvasTex(64, 64, (x, W) => {
+    const im = x.createImageData(W, W), d = im.data;
+    for (let y = 0; y < W; y++) for (let a = 0; a < W; a++) {
+      const u = (a + .5) / W * 2 - 1, v = (y + .5) / W * 2 - 1, r = Math.hypot(u, v), o = (y * W + a) * 4;
+      d[o] = d[o + 1] = d[o + 2] = 255;
+      d[o + 3] = 255 * Math.min(1, smooth(.55, .85, r) * smooth(1, .88, r) * .85 + (r < .9 ? .1 : 0) + smooth(.26, .08, Math.hypot(u + .35, v + .38)));
+    }
+    x.putImageData(im, 0, 0);
+  });
+}
+// An old shipwreck, a ruined temple and a treasure chest, all in one mesh
+function buildSeaSights(w, rnd, sights) {
+  const b = makeBatch(), glow = makeBatch(), box = new THREE.BoxGeometry(1, 1, 1), wood = [0x7a5535, 0x8d6540, 0x634226, 0x5b6b45].map(srgb), stone = [0xb9c4b2, 0xa3b3a6, 0x8fa89c].map(srgb), any = a => a[rnd() * a.length | 0];
+  for (const { kind, x, y, z, rot } of sights) {
+    const g = new THREE.Object3D(); g.position.set(x, y, z); g.rotation.y = rot;
+    const V = (a, c, d) => new THREE.Vector3(a, c, d).applyEuler(g.rotation).add(g.position);
+    if (kind === 'wreck') {
+      g.rotation.set(.1, rot, .26, 'YXZ'); g.position.y += .8;
+      const L = 24, S = 16, P = 6;
+      const at = (s, p, side) => { const f = s / S, wide = 4.2 * Math.pow(Math.sin(Math.PI * clamp(f * .86 + .1, 0, 1)), .7), a = p / P * Math.PI / 2, lift = Math.pow(Math.abs(f - .45) * 1.9, 3) * 2.4; return [(f - .5) * L, 4.6 * (1 - Math.cos(a)) - 1 + lift * (p / P), side * wide * Math.sin(a)]; };
+      for (const side of [-1, 1]) for (let s = 0; s < S; s++) for (let p = 0; p < P; p++) {
+        if (rnd() < (p > 3 ? .24 : .1) || (side > 0 && s > 8 && s < 12 && p > 1 && p < 5)) continue;
+        const q = flatShape([[at(s, p, side), at(s + 1, p, side), at(s, p + .9, side)], [at(s + 1, p, side), at(s + 1, p + .9, side), at(s, p + .9, side)]]);
+        b.add(q, {}, any(wood), g); q.dispose();
+      }
+      for (const side of [-1, 1]) for (let s = 1; s < S; s += 2) for (let p = 0; p < P; p++) b.bar(V(...at(s, p, side)), V(...at(s, p + 1, side)), .28, wood[2]);
+      b.add(box, { x: -4, y: 3, sx: 11, sy: .25, sz: 6 }, wood[1], g); b.add(box, { x: -9.3, y: 4.6, sx: 4, sy: 3, sz: 5 }, wood[0], g);
+      b.bar(V(1.5, 0, 0), V(2.4, 14, 0), .5, wood[2]); b.bar(V(2, 10, -4.5), V(2.1, 10.6, 4.5), .3, wood[0]);
+      b.bar(V(-5, 0, 0), V(-5.2, 8, 0), .5, wood[2]); b.bar(V(-5, 8, .3), V(-8, 4.5, 4), .42, wood[2]);
+      b.bar(V(11, 4, 0), V(17, 7, 0), .35, wood[1]);
+      for (let k = 0; k < 4; k++) { const z0 = -4 + k * 2.1, q = flatShape([[[2.1, 10.2, z0], [2.1, 10.3, z0 + 1.8], [2.7, 5 + rnd() * 3, z0 + .6 + rnd()]]]); b.add(q, {}, srgb(0xd8d2b4), g); q.dispose(); }
+    } else if (kind === 'ruins') {
+      const drum = new THREE.CylinderGeometry(1, 1.08, 1, 12), column = (cx0, cz0, h) => {
+        b.add(box, { x: cx0, y: .3, z: cz0, sx: 2.9, sy: .9, sz: 2.9 }, any(stone), g);
+        for (let k = 0; k < h; k++) b.add(drum, { x: cx0 + (rnd() - .5) * .12, y: 1.5 + k * 1.5, z: cz0, ry: rnd(), sy: 1.47 }, any(stone), g);
+        if (h > 4) b.add(box, { x: cx0, y: .95 + h * 1.5, z: cz0, sx: 2.7, sy: .6, sz: 2.7 }, stone[0], g);
+      };
+      [5, 5, 2, 5, 5, 3].forEach((h, k) => column((k % 3 - 1) * 5.5, k < 3 ? -4 : 4, h));
+      b.add(box, { x: -2.7, y: 9.4, z: -4, sx: 8.6, sy: 1.1, sz: 2.3, rz: .015 }, stone[1], g);
+      b.add(box, { x: -5.5, y: 9.4, z: 0, sx: 2.3, sy: 1.1, sz: 10.6 }, stone[0], g);
+      for (let k = 0; k < 2; k++) b.add(box, { y: -.35 + k * .4, sx: 19 - k * 2, sy: .6, sz: 14.5 - k * 2 }, stone[2], g);
+      b.add(drum, { x: 8, y: 1, z: 1, rz: Math.PI / 2, ry: .5, sy: 4.5 }, stone[1], g);
+    } else {
+      b.add(box, { y: .6, sx: 2.6, sy: 1.4, sz: 1.6 }, wood[1], g);
+      b.add(box, { y: 1.9, z: -1, rx: -1.05, sx: 2.7, sy: .35, sz: 1.7 }, wood[0], g);
+      for (const s of [-1, 0, 1]) b.add(box, { x: s * 1.1, y: .6, z: .02, sx: .2, sy: 1.5, sz: 1.68 }, srgb(0xc9a13b), g);
+      const coin = new THREE.IcosahedronGeometry(.22, 0);
+      for (let k = 0; k < 34; k++) { const out = k > 22; glow.add(coin, { x: (rnd() - .5) * (out ? 4.6 : 2.2), y: out ? .12 : 1.3 + rnd() * .3, z: out ? 1.2 + rnd() * 1.5 : (rnd() - .5) * 1.2, rx: rnd() * 3 }, k % 6 ? new THREE.Color(1.1, .7, .12) : new THREE.Color([1, .1, .2][k % 3], .2, .9), g); }
+    }
+  }
+  b.mesh(reefMat('', { side: THREE.DoubleSide }), w);
+  glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }), w);
+}
+function buildSea(w, rnd, nearStand, lam, dot, sunDir) {
   const o = new THREE.Object3D(), tint = new THREE.Color(), few = TOUCH ? .55 : 1;
   const make = (geo, mat, max) => { const m = new THREE.InstancedMesh(geo, mat, Math.max(1, max)); m.setColorAt(0, new THREE.Color(1, 1, 1)); m.count = 0; m.frustumCulled = false; w.add(m); return m; };
   const put = (m, x, y, z, rx, ry, rz, sx, sy, sz, col) => {
@@ -3203,21 +3551,101 @@ function buildSea(w, rnd, nearStand, lam, ripple, dot) {
   }
   const seaGeo = new THREE.ShapeGeometry(shape);
   seaGeo.rotateX(Math.PI / 2);   // the shape's y becomes world z
-  const sp = seaGeo.attributes.position, suv = seaGeo.attributes.uv;
-  for (let i = 0; i < sp.count; i++) suv.setXY(i, sp.getX(i) / 70, sp.getZ(i) / 70);
-  const water = new THREE.Mesh(seaGeo, new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0x1a9ccf).convertSRGBToLinear(), transparent: true, opacity: .88, roughness: .22, metalness: .05, normalMap: ripple, normalScale: new THREE.Vector2(.16, .16), envMapIntensity: .55, side: THREE.DoubleSide,
-  }));
+  // How high the ground is everywhere, so the water can be clear and turquoise over sand, deep blue further out,
+  // and foamy where it meets the beach
+  const hd = new Uint8Array((GRID + 1) * (GRID + 1) * 4);
+  for (let i = 0; i < GROUND.length; i++) { const v = clamp((GROUND[i] + 12) / 14, 0, 1) * 255; hd[i * 4] = hd[i * 4 + 1] = hd[i * 4 + 2] = v; hd[i * 4 + 3] = 255; }
+  const heights = new THREE.DataTexture(hd, GRID + 1, GRID + 1, THREE.RGBAFormat);
+  heights.minFilter = heights.magFilter = THREE.LinearFilter; heights.needsUpdate = true;
+  const seaVert = `varying vec3 vP;
+    #include <common>
+    #include <fog_pars_vertex>
+    void main() { vP = (modelMatrix * vec4(position, 1.)).xyz; vec4 mvPosition = viewMatrix * vec4(vP, 1.); gl_Position = projectionMatrix * mvPosition; 
+    #include <fog_vertex>
+    }`;
+  const seaHead = `varying vec3 vP; uniform vec3 sunDir;
+    #include <common>
+    #include <fog_pars_fragment>
+    ${CAUSTIC_GLSL}`;
+  const seaTail = `
+    #include <tonemapping_fragment>
+    #include <encodings_fragment>
+    #include <fog_fragment>`;
+  // Seen from above (the flat sheet faces down, so its back is the top)
+  const water = new THREE.Mesh(seaGeo, seaShader(seaVert, `${seaHead}
+    uniform sampler2D heights;
+    // Adds up waves of different sizes and directions, so no pattern repeats. Small ones fade out with distance.
+    vec2 waves(vec2 p, float far) {
+      vec2 d = vec2(0.); float k = .11, amp = .05, a = .4;
+      for (int i = 0; i < 7; i++) {
+        vec2 dir = vec2(cos(a), sin(a));
+        d += dir * cos(dot(dir, p) * k + seaT * sqrt(k) * 2.4 + sin(dot(p, dir.yx) * k * .37) * 1.6) * amp * exp(-far * k * .006);
+        k *= 1.63; a += 2.1; amp *= .93;
+      }
+      return d;
+    }
+    void main() {
+      vec3 toEye = cameraPosition - vP; float far = length(toEye); toEye /= far;
+      vec2 w = waves(vP.xz, far);
+      vec3 n = normalize(vec3(-w.x, 1., -w.y));
+      float ground = texture2D(heights, (vP.xz + ${HALF.toFixed(1)}) / ${(GRID * CELL).toFixed(1)} * ${(GRID / (GRID + 1)).toFixed(6)} + ${(.5 / (GRID + 1)).toFixed(6)}).r * 14. - 12.;
+      float deep = mix(max(0., -ground), 12., smoothstep(${(HALF - 24).toFixed(1)}, ${(HALF - 3).toFixed(1)}, max(abs(vP.x), abs(vP.z))));
+      vec3 col = mix(vec3(.08, .8, .78), vec3(.0, .3, .6), smoothstep(.3, 9., deep));
+      col = mix(col, vec3(.0, .17, .46), smoothstep(40., 420., far) * smoothstep(5., 11., deep) * .75);
+      col *= .85 + .5 * max(0., dot(n, normalize(sunDir)) - .5);
+      col += vec3(.2, .45, .42) * caustic(vP.xz * .5) * smoothstep(5., .5, deep) * smoothstep(90., 10., far) * .5;
+      float fres = .03 + .5 * pow(1. - max(0., dot(n, toEye)), 4.);
+      vec3 ref = reflect(-toEye, n);
+      vec3 sky = mix(vec3(.16, .6, .95), vec3(.06, .32, .8), smoothstep(0., .6, abs(ref.y)));
+      col = mix(col, sky, fres * .75);
+      float glint = pow(max(0., dot(ref, normalize(sunDir))), 260.);
+      col *= .4 + .6 * seaDim;
+      col += vec3(1., .93, .78) * min(glint * 3., 2.) * seaDim * seaDim;
+      // Foam washing up and down the beach
+      float edge = deep + sin(seaT * .9 + sin(vP.x * .08) * 3. + vP.z * .03) * .22 + caustic(vP.xz * .9) * .2;
+      float foam = smoothstep(.75, .25, edge) * (.55 + .45 * caustic(vP.xz * 1.3 + 4.)) + smoothstep(.14, 0., abs(edge - 1.25)) * .35;
+      foam *= smoothstep(260., 60., far);
+      col = mix(col, vec3(.92, .97, 1.) * (.45 + .55 * seaDim), clamp(foam, 0., 1.) * .85);
+      gl_FragColor = vec4(col, clamp(mix(.42, .95, smoothstep(.2, 6., deep)) + fres * .3 + foam * .4, 0., 1.));
+      ${seaTail}
+    }`, { sunDir: { value: sunDir }, heights: { value: heights } }, { transparent: true, side: THREE.BackSide }));
   water.renderOrder = 1;
   w.add(water);
+  // Seen from below: a bright patch of sky straight up, dancing lines of light, and deep blue further away
+  const ceiling = new THREE.Mesh(seaGeo, seaShader(seaVert, `${seaHead}
+    void main() {
+      vec3 v = vP - cameraPosition; float far = length(v); v /= far;
+      vec2 wob = vec2(sin(vP.z * .35 + seaT * 1.1), cos(vP.x * .31 - seaT)) * .04;
+      float up = clamp(v.y + wob.x, 0., 1.);
+      vec3 col = mix(vec3(.004, .13, .33), vec3(.05, .5, .7), smoothstep(.05, .75, up));
+      col += vec3(.16, .42, .42) * smoothstep(.6, .95, up);
+      float fine = caustic(vP.xz * .22), big = caustic(vP.xz * .085 + 7.);
+      col += vec3(.3, .75, .78) * (fine * .42 * smoothstep(70., 15., far) + big * .35 * smoothstep(150., 40., far)) * (.25 + up);
+      float s = max(0., dot(normalize(v + vec3(wob.x, 0., wob.y)), normalize(sunDir)));
+      col += vec3(1., .95, .75) * (pow(s, 90.) * 1.3 + pow(s, 12.) * .28) * seaDim;
+      gl_FragColor = vec4(col * (.35 + .65 * seaDim), .94);
+      ${seaTail}
+    }`, { sunDir: { value: sunDir } }, { transparent: true, side: THREE.FrontSide }));
+  ceiling.renderOrder = 1;
+  w.add(ceiling);
+  // Far-off water all round you, so no sky shows under the surface. It's always lost in the fog, so it matches it exactly.
+  const murk = new THREE.Mesh(new THREE.CylinderGeometry(700, 700, 70, 40, 1, true).translate(0, -35.3, 0), new THREE.MeshBasicMaterial({ color: 0, side: THREE.BackSide, transparent: true, depthWrite: false }));
+  murk.frustumCulled = false; murk.visible = false; murk.renderOrder = -1;
+  w.add(murk);
 
   // The tunnel: a half pipe of glass over the road with a steel rib every few metres, a rail along each foot,
   // a strip of light along the top and a grated walkway either side of the road
-  const SEG = 14, glassPos = [], glassIdx = [], ribPos = [], ribIdx = [], lightPos = [], lightIdx = [];
+  const SEG = 24, glassPos = [], glassIdx = [], ribPos = [], ribIdx = [], lightPos = [], lightIdx = [], hoopPos = [], hoopIdx = [], hoopCol = [];
   const arc = (i, s, r, hgt) => { const a = s / SEG * Math.PI, lat = Math.cos(a) * r; return [cx[i] + nxOf(i) * lat, cy[i] + Math.sin(a) * hgt, cz[i] + nzOf(i) * lat]; };
   const strip = (pos, idx, i, i2, r0, r1) => {   // an arch-shaped band between two samples
     const b = pos.length / 3;
     for (let s = 0; s <= SEG; s++) { pos.push(...arc(i, s, r0, TUBE_H * r0 / TUBE_R), ...arc(i2, s, r1, TUBE_H * r1 / TUBE_R)); }
+    for (let s = 0; s < SEG; s++) { const a = b + s * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  };
+  // The middle third of the gap between two samples, for the thin bands of light
+  const band = (pos, idx, i, i2, r) => {
+    const b = pos.length / 3, h = TUBE_H * r / TUBE_R;
+    for (let s = 0; s <= SEG; s++) { const p = arc(i, s, r, h), q = arc(i2, s, r, h); for (const f of [.36, .64]) pos.push(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f); }
     for (let s = 0; s < SEG; s++) { const a = b + s * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   };
   const tubeRuns = runs(i => TUBE[i] === 1);
@@ -3225,27 +3653,45 @@ function buildSea(w, rnd, nearStand, lam, ripple, dot) {
     const base = glassPos.length / 3;
     for (let i = a; i <= b; i++) for (let s = 0; s <= SEG; s++) glassPos.push(...arc(i, s, TUBE_R, TUBE_H));
     for (let i = 0; i < b - a; i++) for (let s = 0; s < SEG; s++) { const p = base + i * (SEG + 1) + s; glassIdx.push(p, p + SEG + 1, p + 1, p + 1, p + SEG + 1, p + SEG + 2); }
-    for (let i = a; i < b; i += 8) strip(ribPos, ribIdx, i, Math.min(b, i + 1), TUBE_R + .06, TUBE_R + .06);
+    // Every rib has a thin band of coloured light running round its inside
+    for (let i = a, k = 0; i < b; i += 8, k++) {
+      const n = Math.min(b, i + 1);
+      strip(ribPos, ribIdx, i, n, TUBE_R + .06, TUBE_R + .06);
+      const from = hoopPos.length / 3, c = srgb([0x2ff3e0, 0x37b6ff, 0xff6fb0, 0xffa23c][(k >> 2) % 4]).multiplyScalar(1.25);
+      band(hoopPos, hoopIdx, i, n, TUBE_R - .06);
+      for (let v = from; v < hoopPos.length / 3; v++) hoopCol.push(c.r, c.g, c.b);
+    }
+    // Slim beams along the length of the glass tie the ribs together
+    for (const s of [5, 9, 15, 19]) {
+      const p0 = ribPos.length / 3;
+      for (let i = a; i <= b; i++) for (const e of [-.09, .09]) ribPos.push(...arc(i, s + e, TUBE_R + .03, TUBE_H + .03));
+      for (let i = 0; i < b - a; i++) { const p = p0 + i * 2; ribIdx.push(p, p + 1, p + 2, p + 1, p + 3, p + 2); }
+    }
     // A chunkier ring at each mouth
     strip(ribPos, ribIdx, a, a + 2, TUBE_R + .3, TUBE_R + .3); strip(ribPos, ribIdx, b - 2, b, TUBE_R + .3, TUBE_R + .3);
     // Light strip along the crown
     const lb = lightPos.length / 3;
-    for (let i = a; i <= b; i++) for (const lat of [-.5, .5]) lightPos.push(cx[i] + nxOf(i) * lat, cy[i] + TUBE_H - .12, cz[i] + nzOf(i) * lat);
+    for (let i = a; i <= b; i++) for (const lat of [-.2, .2]) lightPos.push(cx[i] + nxOf(i) * lat, cy[i] + TUBE_H - .12, cz[i] + nzOf(i) * lat);
     for (let i = 0; i < b - a; i++) { const p = lb + i * 2; lightIdx.push(p, p + 1, p + 2, p + 1, p + 3, p + 2); }
   }
   const geoOf = (pos, idx) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g; };
   const glass = new THREE.Mesh(geoOf(glassPos, glassIdx), new THREE.MeshStandardMaterial({
-    color: 0xd4f3ff, transparent: true, opacity: .13, roughness: .04, metalness: 0, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xa8e6ff, transparent: true, opacity: .09, roughness: .03, metalness: 0, envMapIntensity: 1.5, side: THREE.DoubleSide, depthWrite: false,
   }));
   glass.renderOrder = 2;
   w.add(glass);
-  w.add(new THREE.Mesh(geoOf(ribPos, ribIdx), new THREE.MeshStandardMaterial({ color: 0xdfe6ee, metalness: .5, roughness: .4, side: THREE.DoubleSide })));
-  w.add(new THREE.Mesh(geoOf(lightPos, lightIdx), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 2.2, 2.4), side: THREE.DoubleSide, toneMapped: false, fog: false })));
-  const grate = lam({ map: canvasTex(64, 64, (x, W, H) => {
-    x.fillStyle = '#7f8a96'; x.fillRect(0, 0, W, H);
-    x.strokeStyle = '#59636e'; x.lineWidth = 3;
+  w.add(new THREE.Mesh(geoOf(ribPos, ribIdx), new THREE.MeshStandardMaterial({ color: srgb(0x3d6b86), metalness: .55, roughness: .35, side: THREE.DoubleSide })));
+  const hoopGeo = geoOf(hoopPos, hoopIdx);
+  hoopGeo.setAttribute('color', new THREE.Float32BufferAttribute(hoopCol, 3));
+  w.add(new THREE.Mesh(hoopGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })));
+  w.add(new THREE.Mesh(geoOf(lightPos, lightIdx), new THREE.MeshBasicMaterial({ color: new THREE.Color(.75, 1.15, 1.2), side: THREE.DoubleSide, toneMapped: false })));
+  const grate = underwater(lam({ map: canvasTex(64, 64, (x, W, H) => {
+    x.fillStyle = '#4f6b7c'; x.fillRect(0, 0, W, H);
+    x.strokeStyle = '#7f9fb0'; x.lineWidth = 3;
     for (let k = -W; k < W * 2; k += 16) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k + H, H); x.stroke(); x.beginPath(); x.moveTo(k, H); x.lineTo(k + H, 0); x.stroke(); }
-  }) }), rail = lam({ color: 0x1b6f9c, side: THREE.DoubleSide });
+  }) }), { light: .2 }), rail = lam({ color: srgb(0x14577f), side: THREE.DoubleSide });
+  const ledMat = [0x2ff3e0, 0xff6fb0].map(c => new THREE.MeshBasicMaterial({ color: srgb(c).multiplyScalar(1.2), side: THREE.DoubleSide, toneMapped: false }));
+  const spill = stripGlow(), spillMat = [0x2ff3e0, 0xff6fb0].map(c => fadeInFog(lightMat(spill, c, .2)));
   for (const [a, b] of tubeRuns) for (const sd of [-1, 1]) {
     // The walkway runs on through the funnels at each end, so there's solid floor wherever the ground was dug away
     ribbon(a - TUBE_FUNNEL, b + TUBE_FUNNEL, sd * (sd > 0 ? TUBE_R - .2 : HW - .05), sd * (sd > 0 ? HW - .05 : TUBE_R - .2), .02, grate, Math.round((b - a + 2 * TUBE_FUNNEL) * DS / 3), w);
@@ -3254,11 +3700,18 @@ function buildSea(w, rnd, nearStand, lam, ripple, dot) {
     for (let i = a; i <= b; i++) { const lat = sd * (TUBE_R - .25), x = cx[i] + nxOf(i) * lat, z = cz[i] + nzOf(i) * lat; pos.push(x, cy[i] - 2, z, x, cy[i] + .8, z); }
     for (let i = 0; i < b - a; i++) { const p = i * 2; idx.push(p, p + 1, p + 2, p + 1, p + 3, p + 2); }
     w.add(new THREE.Mesh(geoOf(pos, idx), rail));
+    // A line of light along the top of the rail and another in the floor beside the road, spilling onto the walkway
+    const c = sd > 0 ? 0 : 1, lp = [], li = [];
+    for (let i = a; i <= b; i++) for (const e of [.74, .92]) { const lat = sd * (TUBE_R - .29); lp.push(cx[i] + nxOf(i) * lat, cy[i] + e, cz[i] + nzOf(i) * lat); }
+    for (let i = 0; i < b - a; i++) { const p = i * 2; li.push(p, p + 1, p + 2, p + 1, p + 3, p + 2); }
+    w.add(new THREE.Mesh(geoOf(lp, li), ledMat[c]));
+    ribbon(a, b, sd * (HW + 1.72), sd * (HW + 1.58), .05, ledMat[c], 1, w).receiveShadow = false;
+    ribbon(a, b, sd * (HW + 4.2), sd * (HW - .9), .07, spillMat[c], 1, w).receiveShadow = false;
   }
 
   // On the beach: palms and sun umbrellas
   const PALMS = Math.round(46 * few), seg = make(new THREE.CylinderGeometry(.32, .42, 1.6, 7).translate(0, .8, 0), lam({ color: 0x8a6a45 }), PALMS * 6);
-  const frond = make(new THREE.ConeGeometry(.55, 5, 4).translate(0, 2.5, 0).scale(1, 1, .25), white(), PALMS * 8), nut = make(new THREE.SphereGeometry(.28, 6, 5), lam({ color: 0x5a3b1e }), PALMS * 3);
+  const frond = make(SEA_SHAPES.frond(), lam({ vertexColors: true, side: THREE.DoubleSide }), PALMS * 8), nut = make(new THREE.SphereGeometry(.28, 6, 5), lam({ color: 0x5a3b1e }), PALMS * 3);
   const parent = new THREE.Matrix4(), local = new THREE.Matrix4();
   const putIn = (m, x, y, z, rx, ry, rz, sx, sy, sz, col) => {
     o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.set(sx, sy, sz); o.updateMatrix();
@@ -3278,7 +3731,7 @@ function buildSea(w, rnd, nearStand, lam, ripple, dot) {
     parent.compose(new THREE.Vector3(at[0], at[1] - .2, at[2]), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.3), new THREE.Vector3(s, s, s));
     let px = 0, py = 0;
     for (let k = 0; k < 6; k++) { const ang = lean * (1 + k * .35); putIn(seg, px, py, 0, 0, 0, ang, 1 - k * .06, 1, 1 - k * .06, tint.setHSL(.08, .35, .32 + (k % 2) * .05)); px -= Math.sin(ang) * 1.6; py += Math.cos(ang) * 1.6; }
-    for (let f = 0; f < 8; f++) putIn(frond, px, py, 0, 0, f / 8 * Math.PI * 2 + rnd() * .3, 1.25 + rnd() * .35, 1, .9 + rnd() * .3, 1, tint.setHSL(.27 + rnd() * .06, .55, .28 + rnd() * .08));
+    for (let f = 0; f < 8; f++) putIn(frond, px, py, 0, 0, f / 8 * Math.PI * 2 + rnd() * .3, 1 + rnd() * .4, 1, .9 + rnd() * .3, 1, tint.setHSL(.25 + rnd() * .07, .7, .24 + rnd() * .08));
     for (let k = 0; k < 3; k++) putIn(nut, px + Math.cos(k * 2.1) * .35, py - .3, Math.sin(k * 2.1) * .35, 0, 0, 0, 1, 1, 1, tint.set(0xffffff));
   }
   for (const m of [seg, frond, nut]) m.castShadow = true;
@@ -3292,95 +3745,230 @@ function buildSea(w, rnd, nearStand, lam, ripple, dot) {
     put(towel, at[0] + 1.4, at[1] + .05, at[2] + .6, 0, rnd() * 6, 0, 1, 1, 1, tint.set(brolly[(n + 2) % brolly.length]));
   }
   shade.castShadow = true;
-  // A few far-off islands on the horizon
-  for (let n = 0; n < 7; n++) {
-    const a = n / 7 * Math.PI * 2 + rnd() * .5, r = 520 + rnd() * 300, wide = 40 + rnd() * 60, x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (z > 300 && Math.abs(x) < 400) continue;
-    const isle = new THREE.Mesh(new THREE.ConeGeometry(wide, 14, 9), lam({ color: 0xe6d19c, flatShading: true })); isle.position.set(x, -3, z); w.add(isle);
-    const green = new THREE.Mesh(new THREE.IcosahedronGeometry(wide * .45, 1), lam({ color: 0x2f8a3a, flatShading: true })); green.position.set(x, 4, z); green.scale.y = .45; w.add(green);
+  // Huts with straw roofs, surfboards, beach balls and starfish
+  const rnd2 = seeded(8080), beach = makeBatch(), box = new THREE.BoxGeometry(1, 1, 1), ball = new THREE.SphereGeometry(1, 12, 9);
+  const straw = [srgb(0xd9ac5a), srgb(0xc2934a)], plank = [srgb(0x9a6b41), srgb(0x84572f)], gay = [0xff4d5a, 0xffc93c, 0x29b6f6, 0xff8a3d, 0x2fd6a3, 0xff6fae].map(srgb);
+  const huts = [];
+  for (let n = 0; n < 60 && huts.length < 4; n++) {
+    const at = beachSpot(2, WALL + 8);
+    if (!at) break;
+    if (huts.some(h => Math.hypot(h[0] - at[0], h[2] - at[2]) < 30)) continue;
+    huts.push(at);
+    const g = new THREE.Object3D(), near = nearestAny(at[0], at[2]).i;
+    g.position.set(at[0], at[1], at[2]); g.rotation.y = Math.atan2(cx[near] - at[0], cz[near] - at[2]);
+    beach.add(box, { y: .2, sx: 7, sy: 1.2, sz: 6 }, plank[1], g);
+    for (const a of [-1, 1]) for (const b of [-1, 1]) beach.add(box, { x: a * 2.9, y: 2.3, z: b * 2.4, sx: .3, sy: 3.4, sz: .3 }, plank[0], g);
+    beach.add(box, { y: 1.5, z: 2.3, sx: 5.6, sy: 1.5, sz: .5 }, gay[huts.length], g); beach.add(box, { y: 2.3, z: 2.4, sx: 6, sy: .15, sz: 1 }, plank[0], g);
+    beach.add(box, { y: 2.3, z: -2.4, sx: 5.8, sy: 3, sz: .2 }, plank[0], g);
+    for (const [y, r] of [[4.4, 5.4], [5.4, 4], [6.4, 2.6]]) { const c = new THREE.ConeGeometry(r, 1.9, 11); beach.add(c, { y, ry: y }, straw[(y | 0) % 2], g); c.dispose(); }
+  }
+  for (let n = 0; n < 22; n++) {
+    const at = beachSpot(1, WALL + 3);
+    if (!at) break;
+    const c = gay[n % 6], c2 = gay[(n + 3) % 6], [x, y, z] = at;
+    if (n % 3 === 0) { const ry = rnd2() * 6; beach.add(ball, { x, y: y + 1.3, z, ry, rz: .12, sx: .42, sy: 1.75, sz: .08 }, c); beach.add(ball, { x, y: y + 1.3, z, ry, rz: .12, sx: .12, sy: 1.6, sz: .1 }, c2); }
+    else if (n % 3 === 1) { beach.add(ball, { x, y: y + .5, z, sx: .55, sy: .55, sz: .55 }, c); beach.add(ball, { x, y: y + .5, z, rz: .5, sx: .57, sy: .57, sz: .2 }, c2); }
+    else { const s = SEA_SHAPES.star(); beach.add(s, { x, y: y + .03, z, ry: rnd2() * 6, sx: .7, sy: .7, sz: .7 }, gay[3]); s.dispose(); }
+  }
+  // Far-off islands: a ring of sand, green hills and a rocky peak
+  const hill = new THREE.IcosahedronGeometry(1, 2);
+  for (let n = 0; n < 8; n++) {
+    const a = n / 8 * Math.PI * 2 + rnd2() * .5, r = 460 + rnd2() * 300, s = 34 + rnd2() * 44, x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (z > 280 && Math.abs(x) < 400) continue;
+    beach.add(hill, { x, y: -1, z, sx: s * 1.25, sy: 4, sz: s }, srgb(0xf0dca6));
+    for (let k = 0; k < 4; k++) beach.add(hill, { x: x + (rnd2() - .5) * s, y: 0, z: z + (rnd2() - .5) * s * .8, ry: rnd2() * 6, sx: s * (.35 + rnd2() * .25), sy: s * (.2 + rnd2() * .3), sz: s * .4 }, srgb([0x2f8f45, 0x47a552, 0x277a3e][k % 3]));
+    const peak = new THREE.ConeGeometry(s * .34, s * .95, 7); beach.add(peak, { x, y: s * .42, z }, srgb(0x6f8577)); peak.dispose();
+  }
+  beach.mesh(lam({ vertexColors: true }), w, true);
+  // Little sailing boats drifting in circles out at sea
+  const boatBatch = makeBatch(), sail = flatShape([[[.1, 1.2, 0], [-3.2, 1.6, .5], [.1, 8, 0]], [[.5, 1.4, 0], [.5, 7.2, 0], [3.1, 1.3, .4]]]);
+  const hull = bodyShape([[3.8, .05, .05, .7], [2.6, .6, .8, .3], [0, .8, 1.3, .1], [-2.6, .7, 1.1, .2], [-3.2, .55, .9, .3], [-3.21, .01, .01, .3]]);
+  boatBatch.add(hull, {}, srgb(0xf7f9fb)); boatBatch.add(box, { y: .75, sx: 4.6, sy: .12, sz: 1.7 }, srgb(0xb07a45)); boatBatch.add(box, { x: .3, y: 4.4, sx: .16, sy: 7.6, sz: .16 }, srgb(0x7d5a3a)); boatBatch.add(sail, {}, srgb(0xffffff));
+  const boats = [], boatMat = lam({ vertexColors: true, side: THREE.DoubleSide }), boat0 = boatBatch.mesh(boatMat, w);
+  for (let k = 0; k < 400 && boats.length < 7; k++) {
+    const a = rnd2() * 6.3, r = 285 + rnd2() * 120, x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (z > 190 || boats.some(b => Math.hypot(b.userData.x - x, b.userData.z - z) < 75)) continue;
+    const b = boats.length ? boat0.clone() : boat0;
+    b.userData = { x, z, r: 9 + rnd2() * 9, ph: rnd2() * 6, s: 1.1 + rnd2() * .7 };
+    if (boats.length) w.add(b);
+    boats.push(b);
   }
 
-  // On the seabed beside the tunnel: coral, kelp and rocks
+  // ----- On the seabed beside the tunnel -----
   const deep = []; for (let i = 0; i < N; i++) if (TUBE[i] === 1 && cy[i] < -3) deep.push(i);
-  const bedSpot = reach => {
+  // The big sights get their spots first, so no coral grows through them
+  const sights = [];
+  for (const [kind, gap, room] of [['wreck', 17, 14], ['ruins', 14, 11], ['chest', 4, 3], ['wreck', 17, 14], ['ruins', 14, 11], ['chest', 4, 3], ['chest', 4, 3]]) {
+    for (let tries = 0; tries < 900; tries++) {
+      const i = deep[rnd2() * deep.length | 0], lat = (rnd2() < .5 ? -1 : 1) * (TUBE_R + gap + rnd2() * 12), x = cx[i] + nxOf(i) * lat, z = cz[i] + nzOf(i) * lat;
+      if (cy[i] > -16 || Math.max(Math.abs(x), Math.abs(z)) > HALF - 16 || nearestAny(x, z).d < TUBE_R + gap - 2 || sights.some(s => Math.hypot(s.x - x, s.z - z) < (kind === 'chest' ? 30 : 95))) continue;
+      let lo = 1e9, hi = -1e9;
+      for (let k = 0; k < 8; k++) { const g = groundAt(x + Math.cos(k * .785) * room, z + Math.sin(k * .785) * room); lo = Math.min(lo, g); hi = Math.max(hi, g); }
+      if (hi - lo > 4 || hi > -14) continue;
+      sights.push({ kind, x, z, y: (lo + groundAt(x, z)) / 2, room, rot: Math.atan2(cx[i] - x, cz[i] - z) + (kind === 'chest' ? 0 : (rnd2() - .5) * .7) });
+      break;
+    }
+  }
+  buildSeaSights(w, rnd2, sights);
+  const bedSpot = (reach, gap = 1.6) => {
     for (let tries = 0; tries < 30; tries++) {
-      const i = deep[rnd() * deep.length | 0], lat = (rnd() < .5 ? -1 : 1) * (TUBE_R + 1.6 + Math.pow(rnd(), 1.6) * reach), x = cx[i] + nxOf(i) * lat + (rnd() - .5) * 3, z = cz[i] + nzOf(i) * lat + (rnd() - .5) * 3;
-      if (nearestAny(x, z).d < TUBE_R + 1.6) continue;
+      const i = deep[rnd() * deep.length | 0], lat = (rnd() < .5 ? -1 : 1) * (TUBE_R + gap + Math.pow(rnd(), 1.6) * reach), x = cx[i] + nxOf(i) * lat + (rnd() - .5) * 3, z = cz[i] + nzOf(i) * lat + (rnd() - .5) * 3;
+      if (nearestAny(x, z).d < TUBE_R + gap || sights.some(s => Math.hypot(s.x - x, s.z - z) < s.room * .8)) continue;
       const y = groundAt(x, z);
       if (y < -2.5) return [x, y, z];
     }
     return null;
   };
-  const coralCols = [[.95, .7, .6], [.04, .85, .58], [.08, .9, .6], [.78, .5, .62], [.14, .85, .6], [.5, .6, .55], [.0, .75, .55]];
-  const coralTint = () => { const c = coralCols[rnd() * coralCols.length | 0]; return tint.setHSL(c[0] + (rnd() - .5) * .03, c[1], c[2] + (rnd() - .5) * .1); };
-  const blob = make(new THREE.IcosahedronGeometry(1, 1), white(), Math.round(420 * few));
-  for (let n = 0; n < blob.instanceMatrix.count; n++) { const at = bedSpot(34); if (!at) continue; const s = .6 + rnd() * 1.5; put(blob, at[0], at[1] + s * .3, at[2], rnd() * 3, rnd() * 3, 0, s * (1 + rnd() * .5), s * (.55 + rnd() * .4), s * (1 + rnd() * .5), coralTint()); }
-  const twig = make(new THREE.ConeGeometry(.3, 2.4, 5).translate(0, 1.2, 0), white(), Math.round(260 * few) * 5);
-  for (let n = 0; n < twig.instanceMatrix.count / 5; n++) {
-    const at = bedSpot(30); if (!at) continue;
-    const s = .7 + rnd() * 1.1, c = coralTint().clone();
-    for (let k = 0; k < 5; k++) { const a = k / 5 * 6.28 + rnd(), out = k ? .35 + rnd() * .4 : 0; put(twig, at[0] + Math.cos(a) * out * .5, at[1] - .2, at[2] + Math.sin(a) * out * .5, Math.sin(a) * out, 0, -Math.cos(a) * out, s, s * (.7 + rnd() * .7), s, c); }
+  const coralCols = [0xff4f8b, 0xff7a3c, 0xffb52e, 0xa45cff, 0xff5a5a, 0x2fd9c4, 0x4f8dff, 0xf06bd8].map(srgb);
+  const coralTint = () => { const c = coralCols[rnd() * coralCols.length | 0]; return tint.copy(c).multiplyScalar(.8 + rnd() * .3); };
+  // Plants coral in gardens: each garden is one spot with a few different pieces crowded round it
+  const reef = {
+    branch: make(SEA_SHAPES.branching(rnd2), reefMat(), Math.round(150 * few)), finger: make(SEA_SHAPES.branching(rnd2, .34), reefMat(), Math.round(90 * few)),
+    brain: make(SEA_SHAPES.brain(), reefMat(), Math.round(150 * few)), sponge: make(SEA_SHAPES.sponge(rnd2), reefMat('', { side: THREE.DoubleSide }), Math.round(120 * few)),
+    table: make(SEA_SHAPES.table(rnd2), reefMat(), Math.round(100 * few)), anemone: make(SEA_SHAPES.anemone(), reefMat('sway'), Math.round(130 * few)),
+    star: make(SEA_SHAPES.star(), reefMat(), Math.round(90 * few)), grass: make(SEA_SHAPES.grass(rnd2), reefMat('sway', { side: THREE.DoubleSide }), Math.round(900 * few)),
+    stone: make(painted([[new THREE.DodecahedronGeometry(1, 0), (x, y) => grey(y > .35 ? 1.15 : .6)]]), reefMat(), Math.round(170 * few)),
+  };
+  const fanGeo = new THREE.PlaneGeometry(1, 1).translate(0, .5, 0);
+  fanGeo.setAttribute('color', new THREE.Float32BufferAttribute(new Array(12).fill(1), 3));
+  reef.fan = make(fanGeo, reefMat('sway', { map: fanTexture(rnd2), alphaTest: .45, side: THREE.DoubleSide }), Math.round(170 * few));
+  // [shape, smallest, biggest]: how big each kind grows
+  const kinds = [['branch', .8, 1.5], ['finger', .7, 1.2], ['brain', .6, 1.9], ['sponge', .7, 1.4], ['table', .8, 1.7], ['anemone', .8, 1.5], ['fan', 2.4, 4.6], ['brain', .5, 1.1], ['fan', 1.8, 3.4]];
+  for (let n = 0; n < 300 * few; n++) {
+    const at = bedSpot(26, 3); if (!at) continue;
+    for (let k = 0, many = 3 + (rnd() * 3 | 0); k < many; k++) {
+      const [name, lo, hi] = kinds[rnd() * kinds.length | 0], s = lo + rnd() * (hi - lo), x = at[0] + (rnd() - .5) * 5.5, z = at[2] + (rnd() - .5) * 5.5;
+      if (nearestAny(x, z).d < TUBE_R + 1 + s) continue;
+      const y = groundAt(x, z);
+      if (y < -2.5 - s) put(reef[name], x, y + (name === 'brain' ? s * .25 : -.1), z, 0, rnd() * 6.3, 0, s, s * (.8 + rnd() * .35), s, coralTint());
+    }
   }
-  const kelp = make(new THREE.ConeGeometry(.45, 1, 4).translate(0, .5, 0), white(), Math.round(300 * few) * 3);
-  for (let n = 0; n < kelp.instanceMatrix.count / 3; n++) {
-    const at = bedSpot(38); if (!at) continue;
-    for (let k = 0; k < 3; k++) { const h = Math.min(4 + rnd() * 9, -at[1] - 1.5); put(kelp, at[0] + (rnd() - .5) * 1.6, at[1] - .2, at[2] + (rnd() - .5) * 1.6, (rnd() - .5) * .25, rnd() * 6, (rnd() - .5) * .25, 1, h, .35, tint.setHSL(.3 + rnd() * .1, .6, .22 + rnd() * .12)); }
+  for (let n = 0; n < reef.grass.instanceMatrix.count; n++) { const at = bedSpot(30, .8); if (!at) continue; const s = .8 + rnd() * 1.1; put(reef.grass, at[0], at[1] - .05, at[2], 0, rnd() * 6, 0, s, s, s, tint.setHSL(.3 + rnd() * .16, .7, .2 + rnd() * .12)); }
+  for (let n = 0; n < reef.star.instanceMatrix.count; n++) { const at = bedSpot(9, .9); if (!at) continue; const s = .35 + rnd() * .35; put(reef.star, at[0], at[1] + .05, at[2], 0, rnd() * 6, 0, s, s, s, coralTint()); }
+  for (let n = 0; n < reef.stone.instanceMatrix.count; n++) { const at = bedSpot(40, 4); if (!at) continue; const s = .8 + rnd() * 2.4; put(reef.stone, at[0], at[1] + s * .15, at[2], rnd() * .5, rnd() * 6, rnd() * .5, s * 1.3, s * .85, s, tint.setHSL(.5 + rnd() * .06, .22, .22 + rnd() * .1)); }
+  // Kelp grows in forests and sways
+  const kelp = make(SEA_SHAPES.kelp(), reefMat('sway', { side: THREE.DoubleSide }), Math.round(650 * few));
+  for (let n = 0; n < 75; n++) {
+    const at = bedSpot(34, 5); if (!at) continue;
+    for (let k = 0; k < 9; k++) {
+      const x = at[0] + (rnd() - .5) * 7, z = at[2] + (rnd() - .5) * 7;
+      if (nearestAny(x, z).d < TUBE_R + 3.5) continue;
+      const y = groundAt(x, z), h = Math.min(6 + rnd() * 9, -y - 2.5);
+      if (h > 2) put(kelp, x, y - .2, z, 0, rnd() * 6, 0, .75 + rnd() * .5, h / 6, .9, tint.setHSL(.2 + rnd() * .13, .75, .17 + rnd() * .1));
+    }
   }
-  const stone = make(new THREE.DodecahedronGeometry(1, 0), white(), Math.round(120 * few));
-  for (let n = 0; n < stone.instanceMatrix.count; n++) { const at = bedSpot(40); if (!at) continue; const s = .8 + rnd() * 2.4; put(stone, at[0], at[1] + s * .15, at[2], rnd() * 3, rnd() * 3, rnd() * 3, s * 1.3, s * .8, s, tint.setHSL(.55, .08, .38 + rnd() * .15)); }
 
-  // Fish: a body and a tail in one shape, nose along +x. They swim in schools round a point; the big ones circle wide.
-  const fishGeo = (() => {
-    const body = new THREE.SphereGeometry(1, 9, 6).scale(1, .55, .32).toNonIndexed(), tail = new THREE.ConeGeometry(.5, .8, 4).rotateZ(-Math.PI / 2).scale(1, 1, .25).translate(-1.25, 0, 0).toNonIndexed();
-    const fin = new THREE.ConeGeometry(.25, .5, 4).scale(1, 1, .25).translate(-.1, .6, 0).toNonIndexed();
-    const g = new THREE.BufferGeometry(), all = [body, tail, fin];
-    for (const name of ['position', 'normal']) g.setAttribute(name, new THREE.Float32BufferAttribute(all.flatMap(p => [...p.attributes[name].array]), 3));
-    return g;
-  })();
-  const swimmers = [], SCHOOLS = Math.round(22 * few), PER = 9;
-  const fish = make(fishGeo, lam({ color: 0xffffff }), SCHOOLS * PER + 6);
-  const fishCols = [[.08, .95, .55], [.13, .95, .55], [.55, .85, .55], [.0, .8, .55], [.75, .6, .65], [.45, .7, .5]];
-  const addSwimmer = (x, y, z, r, speed, size, col, bob, ph) => { swimmers.push({ x, y, z, r, speed, size, bob, ph }); fish.setColorAt(fish.count++, col); };
+  // ----- Animals -----
+  // They all swim in circles, nose along +x: reef fish in schools, then sharks, rays, turtles and one whale
+  const swimmers = [], SCHOOLS = Math.round(30 * few), PER = 11;
+  const swimMat = move => reefMat(move, { side: THREE.DoubleSide });
+  const striped = make(SEA_SHAPES.fish(true), swimMat('swim'), SCHOOLS * PER), plain = make(SEA_SHAPES.fish(false), swimMat('swim'), SCHOOLS * PER);
+  const sharks = make(SEA_SHAPES.shark(), swimMat('swim'), 5), whales = make(SEA_SHAPES.whale(), swimMat(''), 1), rays = make(SEA_SHAPES.ray(), swimMat('flap'), 9), turtles = make(SEA_SHAPES.turtle(), swimMat('flap'), 9);
+  const addSwimmer = (m, x, y, z, r, speed, size, col, bob, ph) => { if (m.count >= m.instanceMatrix.count) return; swimmers.push({ m, n: m.count, x, y, z, r, speed, size, bob, ph }); m.setColorAt(m.count++, col); };
   const far = deep.filter(i => cy[i] < -17);
-  for (let n = 0; n < SCHOOLS && far.length; n++) {
-    const i = far[rnd() * far.length | 0], over = n % 3 === 0, r = 4 + rnd() * 7;
-    const lat = over ? 0 : (rnd() < .5 ? -1 : 1) * (TUBE_R + r + 3 + rnd() * 16), x = cx[i] + nxOf(i) * lat, z = cz[i] + nzOf(i) * lat;
+  const fishCols = [0xff7a1a, 0xffc61a, 0x2f8dff, 0xff4a5e, 0x9a5cff, 0x21d0b2].map(srgb);
+  for (let n = 0, tries = 0; n < SCHOOLS && tries < 400 && far.length; tries++) {
+    const i = far[rnd() * far.length | 0], over = n % 3 === 0, r = 3.5 + rnd() * 6;
+    const lat = over ? 0 : (rnd() < .5 ? -1 : 1) * (TUBE_R + r + 3 + rnd() * 12), x = cx[i] + nxOf(i) * lat, z = cz[i] + nzOf(i) * lat;
     if (!over && nearestAny(x, z).d < TUBE_R + r + 2) continue;
-    const y = over ? cy[i] + TUBE_H + 2.5 + rnd() * 3 : cy[i] + 3 + rnd() * 9, sp = (.35 + rnd() * .4) * (rnd() < .5 ? -1 : 1), c = fishCols[rnd() * fishCols.length | 0], sz = .5 + rnd() * .5;
-    for (let k = 0; k < PER; k++) addSwimmer(x, y + (rnd() - .5) * 2.4, z, r + (rnd() - .5) * 2.5, sp, sz * (.8 + rnd() * .4), tint.setHSL(c[0], c[1], c[2] + (rnd() - .5) * .1), .5, k / PER * 6.28 * (.25 + rnd() * .1) + rnd() * .3);
+    const y = Math.min(-2.5, over ? cy[i] + TUBE_H + 2.5 + rnd() * 3 : cy[i] + 3 + rnd() * 7), sp = (.3 + rnd() * .4) * (rnd() < .5 ? -1 : 1), c = fishCols[rnd() * fishCols.length | 0], sz = .5 + rnd() * .45, m = rnd() < .5 ? striped : plain;
+    for (let k = 0; k < PER; k++) addSwimmer(m, x, y + (rnd() - .5) * 2.6, z, r + (rnd() - .5) * 2.5, sp, sz * (.8 + rnd() * .4), tint.copy(c).multiplyScalar(.85 + rnd() * .3), .5, k / PER * 6.28 * (.25 + rnd() * .1) + rnd() * .3);
+    n++;
   }
-  // Sharks over the tunnel, and one whale cruising high above it all
-  for (let n = 0; n < 3 && far.length; n++) { const i = far[(n * 311 + 40) % far.length]; addSwimmer(cx[i], cy[i] + TUBE_H + 5 + n, cz[i], 26 + n * 9, (n % 2 ? -1 : 1) * .16, 4.2, tint.setHSL(.58, .12, .5), .8, n * 2); }
-  addSwimmer(10, -6, -90, 62, .05, 8, tint.setHSL(.6, .35, .32), .3, 1);
-  fish.instanceColor.needsUpdate = true;
+  // The big animals stay above the glass, wherever on the track their circle takes them
+  const pick = k => far[(k * 173 + 40) % far.length];
+  if (far.length) {
+    for (let n = 0; n < 5; n++) { const i = pick(n * 2); addSwimmer(sharks, cx[i], -8.5 + n % 3 * 1.6, cz[i], 18 + n * 6, (n % 2 ? -1 : 1) * .17, 2.3, tint.copy(srgb(0x7f9db3)), .5, n * 2); }
+    for (let n = 0; n < 9; n++) { const i = pick(n * 2 + 1); addSwimmer(rays, cx[i], -8 + n % 3 * 1.2, cz[i], 9 + n * 3, (n % 2 ? -1 : 1) * .2, 1.5 + n % 2 * .6, tint.copy(srgb(0x3f6ea8)).multiplyScalar(.85 + n * .03), .6, n * 1.3); }
+    for (let n = 0; n < 9; n++) { const i = pick(n * 3 + 5); addSwimmer(turtles, cx[i], -7.5 + n % 4, cz[i], 7 + n * 2, (n % 2 ? -1 : 1) * .16, .95 + n % 3 * .2, tint.copy(srgb(0xa9b86a)).multiplyScalar(.9 + n * .02), .7, n * 1.9); }
+  }
+  addSwimmer(whales, 10, -6.2, -90, 62, .05, 4.2, tint.copy(srgb(0x4a78a8)), .25, 1);
+  for (const m of [striped, plain, sharks, whales, rays, turtles]) m.instanceColor.needsUpdate = true;
+  // Glowing jellyfish drifting up and down beside the glass
+  const JEL = Math.round(70 * few), jelly = make(SEA_SHAPES.jelly(), underwater(new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: .62, depthWrite: false, side: THREE.DoubleSide }), { light: .2, glow: .75 }), JEL), jellies = [];
+  jelly.renderOrder = 1;
+  for (let n = 0; n < JEL * 3 && jellies.length < JEL; n++) {
+    const at = bedSpot(16, 4.5); if (!at || at[1] > -13) continue;
+    const s = .55 + rnd() * .9;
+    jellies.push({ x: at[0], y: at[1] + 4.5 + rnd() * 5, z: at[2], s, ph: rnd() * 6.3 });
+    jelly.setColorAt(jelly.count++, tint.copy(srgb([0xff5fc4, 0x8a6bff, 0x35d6ff, 0xffa05c][n % 4])));
+  }
+  jelly.instanceColor.needsUpdate = true;
+
+  // Sunbeams slanting down from the surface
+  const RAYS = Math.round(120 * few), beamGeo = new THREE.PlaneGeometry(1, 1, 1, 1).translate(0, -.5, 0);
+  const beams = new THREE.InstancedMesh(beamGeo, new THREE.ShaderMaterial({
+    uniforms: { seaT: SEA_T, seaDim: SEA_DIM }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: `varying vec2 vUv; varying vec3 vP; varying float vPh;
+      void main() {
+        // Each beam turns on its own axis to face the camera
+        vec3 top = instanceMatrix[3].xyz, axis = instanceMatrix[1].xyz, side = normalize(cross(axis, cameraPosition - top));
+        vP = top + axis * position.y + side * position.x * length(instanceMatrix[0].xyz) * (1. - position.y * .8);
+        vUv = uv; vPh = top.x * .7 + top.z;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.);
+      }`,
+    fragmentShader: `uniform float seaT; uniform float seaDim; varying vec2 vUv; varying vec3 vP; varying float vPh;
+      void main() {
+        float x = 1. - abs(vUv.x * 2. - 1.), far = length(cameraPosition - vP);
+        float a = x * x * (.65 + .35 * sin(vUv.x * 19. + vPh + seaT * .5)) * vUv.y * smoothstep(1., .9, vUv.y);
+        a *= (.55 + .45 * sin(seaT * .6 + vPh)) * smoothstep(7., 20., far) * smoothstep(125., 40., far) * seaDim * seaDim;
+        a *= smoothstep(1., -2., cameraPosition.y);   // only when you're under the water yourself
+        gl_FragColor = vec4(vec3(.62, .95, 1.) * a * .3, 1.);
+      }`,
+  }), RAYS);
+  const down = sunDir.clone().normalize(), bm = new THREE.Matrix4();
+  for (let n = 0; n < RAYS; n++) {
+    const i = deep[rnd2() * deep.length | 0], lat = (rnd2() - .5) * 74, len = 15 + rnd2() * 9, wide = 1.2 + rnd2() * 2.6;
+    // Columns: how wide, the way it points (up towards the sun, as long as the beam), unused, and where its top is
+    bm.set(wide, down.x * len, 0, cx[i] + nxOf(i) * lat, 0, down.y * len, 0, -.4, 0, down.z * len, 1, cz[i] + nzOf(i) * lat, 0, 0, 0, 1);
+    beams.setMatrixAt(n, bm);
+  }
+  beams.frustumCulled = false; beams.renderOrder = 3;
+  w.add(beams);
 
   // Bubbles rising from the seabed near the tunnel
-  const BUB = Math.round(260 * few), bub = new Float32Array(BUB * 3), bubSpeed = new Float32Array(BUB), bubBase = new Float32Array(BUB), bubGeo = new THREE.BufferGeometry();
+  const BUB = Math.round(420 * few), bub = new Float32Array(BUB * 3), bubSpeed = new Float32Array(BUB), bubBase = new Float32Array(BUB), bubGeo = new THREE.BufferGeometry();
   for (let n = 0; n < BUB; n++) {
-    const at = (n % 8 ? null : bedSpot(10)) || [bub[(n - 1) * 3] + (rnd() - .5) * .8 || 0, bubBase[n - 1] || -20, bub[(n - 1) * 3 + 2] + (rnd() - .5) * .8 || 0];
+    const at = (n % 12 ? null : bedSpot(10)) || [bub[(n - 1) * 3] + (rnd() - .5) * .5 || 0, bubBase[n - 1] || -20, bub[(n - 1) * 3 + 2] + (rnd() - .5) * .5 || 0];
     bub[n * 3] = at[0]; bubBase[n] = at[1]; bub[n * 3 + 1] = at[1] + rnd() * -at[1]; bub[n * 3 + 2] = at[2]; bubSpeed[n] = 1.6 + rnd() * 2.2;
   }
   bubGeo.setAttribute('position', new THREE.BufferAttribute(bub, 3));
-  const bubbles = new THREE.Points(bubGeo, new THREE.PointsMaterial({ size: .38, map: dot, color: 0xe8fbff, transparent: true, opacity: .7, depthWrite: false }));
+  const bubbles = new THREE.Points(bubGeo, new THREE.PointsMaterial({ size: .5, map: bubbleTexture(), color: 0xe8fbff, transparent: true, opacity: .9, depthWrite: false }));
   bubbles.frustumCulled = false;
   w.add(bubbles);
 
   let t = 0;
   function update(dt) {
     t += dt;
-    swimmers.forEach((f, n) => {
+    SEA_T.value = t;
+    for (const f of swimmers) {
       const a = t * f.speed + f.ph;
-      o.position.set(f.x + Math.cos(a) * f.r, f.y + Math.sin(t * 1.3 + f.ph * 7) * f.bob, f.z + Math.sin(a) * f.r);
-      o.rotation.set(0, -a - Math.PI / 2 + (f.speed < 0 ? Math.PI : 0) + Math.sin(t * 6 + n) * .12, 0);
+      o.position.set(f.x + Math.cos(a) * f.r, f.y + Math.sin(t * .9 + f.ph * 7) * f.bob, f.z + Math.sin(a) * f.r);
+      o.rotation.set(0, -a - Math.PI / 2 + (f.speed < 0 ? Math.PI : 0), 0);
       o.scale.setScalar(f.size); o.updateMatrix();
-      fish.setMatrixAt(n, o.matrix);
+      f.m.setMatrixAt(f.n, o.matrix);
+    }
+    for (const m of [striped, plain, sharks, whales, rays, turtles]) m.instanceMatrix.needsUpdate = true;
+    // Jellyfish squeeze and drift upwards, then sink again
+    jellies.forEach((j, n) => {
+      const beat = Math.sin(t * 2.2 + j.ph);
+      o.position.set(j.x + Math.sin(t * .3 + j.ph) * .8, j.y + Math.sin(t * .35 + j.ph) * 1.6 + beat * .12, j.z + Math.cos(t * .27 + j.ph) * .8);
+      o.rotation.set(Math.sin(t * .5 + j.ph) * .15, j.ph, 0);
+      o.scale.set(j.s * (1 - beat * .1), j.s * (1 + beat * .12), j.s * (1 - beat * .1)); o.updateMatrix();
+      jelly.setMatrixAt(n, o.matrix);
     });
-    fish.instanceMatrix.needsUpdate = true;
+    jelly.instanceMatrix.needsUpdate = true;
+    for (const b of boats) {
+      const u = b.userData, a = t * .06 + u.ph;
+      b.position.set(u.x + Math.cos(a) * u.r, Math.sin(t + u.ph) * .18, u.z + Math.sin(a) * u.r);
+      b.rotation.set(Math.sin(t * .8 + u.ph) * .07, -a - Math.PI / 2, Math.sin(t * 1.1 + u.ph) * .04);
+      b.scale.setScalar(u.s);
+    }
     for (let n = 0; n < BUB; n++) { const k = n * 3 + 1; bub[k] += bubSpeed[n] * dt; if (bub[k] > -.4) bub[k] = bubBase[n]; }
     bubGeo.attributes.position.needsUpdate = true;
   }
   update(0);
-  return { water, update, fog: new THREE.Color(0x117aa6), fogDeep: new THREE.Color(0x0a3a55), tint: new THREE.Color() };
+  return { update, murk, depth: 0, free: () => { heights.dispose(); }, fog: new THREE.Color(0x0c73ad), fogDeep: new THREE.Color(0x0a3550), tint: new THREE.Color() };
 }
 
 // Night city: blocks of buildings with lit windows, a far skyline, and street lights that throw pools of light on the road
@@ -5227,9 +5815,10 @@ function stepWeather(dt) {
   const depth = W.sea ? smooth(.2, 3.2, -raceCam.position.y) : 0, under = depth > .5;
   if (W.sea) {
     const blue = W.sea.tint.copy(W.sea.fog).lerp(W.sea.fogDeep, dark * .7), fog = W.scene.fog;
-    W.sea.water.material.opacity = .88 + .05 * depth;
+    W.sea.depth = depth; W.sea.murk.visible = depth > .02; W.sea.murk.material.opacity = depth;
+    SEA_DIM.value = 1 - .8 * dark;
     W.skyMat.color.lerp(blue, depth);   // any sky seen past the edge of the sea
-    fog.color.lerp(blue, depth); fog.near += (2 - fog.near) * depth; fog.far += (175 - 45 * dark - fog.far) * depth;
+    fog.color.lerp(blue, depth); fog.near += (2 - fog.near) * depth; fog.far += (190 - 55 * dark - fog.far) * depth;
   }
   W.sun.intensity = L.sun * (1 - (.57 + .29 * storm) * dark) + W.bolt * 1.4;
   W.hemi.intensity = L.hemi * (1 - (.24 + .35 * storm) * dark) + W.bolt * 1.1;
@@ -5329,7 +5918,7 @@ function raceFrame(dt) {
   if (world.sea && !r.paused) world.sea.update(dt);
   if (!r.paused) world.update(dt, performance.now() / 1000);
   renderer.render(world.scene, raceCam);
-  if (world.bloom) bloom.render(dt);
+  if (world.bloom) bloom.render(dt, world.sea ? world.sea.depth * .4 : 1);
 }
 
 // Sound, all synthesised: a two-oscillator engine, tyre screech while drifting, effects and a chiptune loop. M mutes.
