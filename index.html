@@ -476,14 +476,15 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-12-01.4';
+const BUILD = '2026-12-01.5';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
   ['1 Dec 2026', [
+    'Neon City: the shiny puddles on the road are back',
     'Meadow Ring looks much better: snowy mountains with green hills, blossom and golden trees, swaying grass and flowers, windmills, barns, sheep, butterflies, hot air balloons, and a pond with ducks and lily pads',
     'Canyon Run looks much better: huge striped canyon cliffs, rock towers and a rocky arch, rippled sand, flowering cacti, western towns, wind pumps, water towers, tumbleweeds, eagles and a clear blue oasis',
-    'Neon City: removed the glow that looked like pools of water beside the railings, and the puddles on the road',
+    'Neon City: removed the glow that looked like pools of water beside the railings',
     'Coral Tunnel looks much better: clear blue sea with foam on the beach, sunbeams and rippling light underwater, glowing tunnel rings, coral gardens, swaying kelp, jellyfish, new fish, sharks, rays, turtles and a whale, plus shipwrecks, ruins and treasure to spot',
     'Frosty Peaks looks much better: craggy snowy mountains, blue shadows and sparkling snow, snow-covered pines, log cabins with smoking chimneys, ice crystals, snow on the barriers and a cracked frozen lake',
     'Neon City looks much better: glowing road edges and barriers, neon arches, shop signs, new buildings, damp shiny roads, searchlights and flying traffic (on computers the neon glows even more)',
@@ -1907,7 +1908,7 @@ const THEMES = {
   city: {
     ground: [0x484b66, 0x55597a], edge: 0x7a7fa6, shore: 0x30323b, outer: 0x2c2e48, kerb: ['#ffc21a', '#1b1c22'], wall: ['#ff2fb4', '#24d8ff'],
     skyTop: 0x03040b, skyHor: 0x2b1f55, field: 0x16161d, fog: [0x2a1650, 130, 900], fogStorm: 0x15141f, skyStorm: [.62, .62, .7], cloud: [.2, .12, .34],
-    hemi: [0x8a86ff, 0x7a2f86, .62], sun: [0xa9bcff, .6], stormCloud: 0x100c22, roadRough: .78, roadEnv: .7,
+    hemi: [0x8a86ff, 0x7a2f86, .62], sun: [0xa9bcff, .6], stormCloud: 0x100c22, roadRough: .62, roadEnv: 1.1,
   },
   desert: {
     ground: [0xcf8a4e, 0xe3ab6b], edge: 0xa8683c, shore: 0x7f9a44, outer: 0xc98852, kerb: ['#e2452a', '#f6f1e6'], wall: ['#e0792a', '#f4ead8'],
@@ -2251,6 +2252,19 @@ function fadeInFog(mat) {
   return mat;
 }
 const lightMat = (map, color, opacity) => new THREE.MeshBasicMaterial({ map, color: srgb(color), opacity: Math.min(1, opacity * 1.25), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+// Damp patches: the darker parts of this picture are smoother, so they mirror more of the city lights
+function dampMap(rnd) {
+  const t = canvasTex(512, 512, (x, W, H) => {
+    x.fillStyle = '#d0d0d0'; x.fillRect(0, 0, W, H);
+    for (let i = 0; i < 26; i++) {
+      const px = rnd() * W, py = rnd() * H, r = 30 + rnd() * 75, g = x.createRadialGradient(px, py, r * .3, px, py, r);
+      g.addColorStop(0, 'rgba(40,40,40,.8)'); g.addColorStop(1, 'rgba(40,40,40,0)'); x.fillStyle = g;
+      for (const oy of [-H, 0, H]) { x.save(); x.translate(0, oy); x.fillRect(px - r, py - r, r * 2, r * 2); x.restore(); }
+    }
+  });
+  t.encoding = THREE.LinearEncoding;
+  return t;
+}
 // Four kinds of building front. Each returns [how it looks, just the parts that glow].
 function makeFacades(rnd) {
   const S = TOUCH ? 512 : 1024, C = 12, cs = S / C, warm = ['#ffd58a', '#ffc46b', '#ffe6b8'], cool = ['#bfe6ff', '#8fd0ff', '#dff3ff'], pick = a => a[rnd() * a.length | 0];
@@ -2630,8 +2644,9 @@ function buildWorld() {
   });
   const road = new THREE.MeshStandardMaterial({ map: roadTex, roughness: .9, metalness: 0, envMapIntensity: .4 });
   if (SEA) underwater(road, { light: .14 });
-  // Neon City: glowing lines (blue on one edge, pink on the other)
+  // Neon City: damp tarmac that mirrors the lights, and glowing lines (blue on one edge, pink on the other)
   if (CITY) {
+    road.roughnessMap = dampMap(rnd2);
     road.emissive.set(0xffffff);
     road.emissiveMap = canvasTex(1024, 512, (x, W, H) => {
       x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
