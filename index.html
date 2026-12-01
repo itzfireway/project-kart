@@ -476,11 +476,12 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-12-01.6';
+const BUILD = '2026-12-01.7';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
   ['1 Dec 2026', [
+    'Meadow Ring: the birds now fly all around the meadow too, swooping, leaning into turns and gliding',
     'Canyon Run: the eagles now fly all around the canyon, swooping, leaning into turns and gliding',
     'Neon City: the shiny puddles on the road are back',
     'Meadow Ring looks much better: snowy mountains with green hills, blossom and golden trees, swaying grass and flowers, windmills, barns, sheep, butterflies, hot air balloons, and a pond with ducks and lily pads',
@@ -3558,12 +3559,11 @@ function desertSky(c, up, toSun) {
   if (up < .3) c.copy(low).lerp(mid, smooth(0, .3, up)); else c.copy(mid).lerp(deep, smooth(.3, .95, up));
   c.lerp(new THREE.Color(0xfff0c8), Math.pow(toSun, 7) * .85);
 }
-// Makes small things move in the wind (sway), or beat their wings (flutter, flap, and soar, which flaps for a bit then glides). Runs off the same clock as the sea.
+// Makes small things move in the wind (sway), or beat their wings (flutter, and soar, which flaps for a bit then glides). Runs off the same clock as the sea.
 function breezy(mat, move) {
   const code = {
     sway: 'float ph = seaT * 1.7 + instanceMatrix[3].x * .16 + instanceMatrix[3].z * .11; float up = max(0., position.y); transformed.x += (sin(ph) + .5 * sin(ph * 2.3 + instanceMatrix[3].z)) * up * .13; transformed.z += cos(ph * .8) * up * .07;',
     flutter: 'transformed.y += abs(position.z) * sin(seaT * 15. + instanceMatrix[3].x * 0. + instanceColor.r * 50. + instanceColor.g * 30.) * 1.1;',
-    flap: 'transformed.y += pow(abs(position.z), 1.3) * (.12 + sin(seaT * 2.6 + instanceColor.r * 60.) * .22);',
     soar: 'float ph = instanceColor.r * 400.; transformed.y += pow(abs(position.z), 1.3) * (.13 + sin(seaT * 6.5 + ph) * (.03 + .24 * smoothstep(-.1, .5, sin(seaT * .6 + ph))));',
   }[move];
   mat.onBeforeCompile = sh => {
@@ -3773,34 +3773,21 @@ function planter(w) {
     move(m, n, x, y, z, rx, ry, rz, s) { o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.setScalar(s); o.updateMatrix(); m.setMatrixAt(n, o.matrix); },
   };
 }
-// Birds gliding round in wide circles high up
-function addBirds(w, rnd, P, count, color, size, lowest) {
-  const birds = P.make(LAND_SHAPES.bird(), breezy(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'flap'), count), list = [], c = srgb(color);
-  for (let n = 0; n < count; n++) {
-    const flock = n / 5 | 0;
-    list.push({ x: Math.sin(flock * 2.4) * 130, z: Math.cos(flock * 2.4) * 130, r: 32 + flock * 5 + n % 5 * 3.5, y: lowest + flock * 5 + n % 5 * 1.6, a: n % 5 * .17 + flock, v: (flock % 2 ? -1 : 1) * .16 });
-    P.put(birds, 0, 0, 0, 0, 0, 0, 1, 1, 1, c.clone().multiplyScalar(.8 + rnd() * .4));
-  }
-  return t => {
-    list.forEach((b, n) => { const a = b.a + t * b.v; P.move(birds, n, b.x + Math.cos(a) * b.r, b.y + Math.sin(t * .5 + n) * 1.2, b.z + Math.sin(a) * b.r, 0, -a - Math.PI / 2 + (b.v < 0 ? Math.PI : 0), 0, size); });
-    birds.instanceMatrix.needsUpdate = true;
-  };
-}
-// Eagles that roam the whole map. Each one follows its own winding route that never quite repeats, leans into its
-// turns, swoops up and down, and climbs over any rock tower in its way.
-function addEagles(w, P, count, towers) {
-  const rnd = seeded(9091), mat = breezy(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'soar');
-  const birds = P.make(LAND_SHAPES.bird(), mat, count), list = [], c = srgb(0x4f3524), o = new THREE.Object3D(), p = new THREE.Vector3(), q = new THREE.Vector3();
+// Birds that roam the whole map. Each one follows its own winding route that never quite repeats, leans into its
+// turns, swoops up and down, and climbs over anything tall in its way (towers).
+function addBirds(P, count, towers, { color, size, speed, low, step, swoop, over, seed }) {
+  const rnd = seeded(seed), mat = breezy(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'soar');
+  const birds = P.make(LAND_SHAPES.bird(), mat, count), list = [], c = srgb(color), o = new THREE.Object3D(), p = new THREE.Vector3(), q = new THREE.Vector3();
   o.rotation.order = 'YZX';   // turn to face the way it's going, then tip the nose up or down, then lean
   for (let n = 0; n < count; n++) {
     const way = n % 2 ? -1 : 1;
-    list.push({ rx: 100 + rnd() * 75, rz: 100 + rnd() * 75, bend: 12 + rnd() * 5, k: 2.2 + rnd() * .5, ph: rnd() * 6.3, a: n / count * 6.3 + rnd(), way, speed: 16 + rnd() * 6, y: 30 + n % 5 * 4 + rnd() * 3, size: 1.4 + rnd() * .5, head: null, roll: 0 });
+    list.push({ rx: 100 + rnd() * 75, rz: 100 + rnd() * 75, bend: 12 + rnd() * 5, k: 2.2 + rnd() * .5, ph: rnd() * 6.3, a: n / count * 6.3 + rnd(), way, speed: speed + rnd() * 6, y: low + n % 5 * step + rnd() * 3, size: size + rnd() * size * .36, head: null, roll: 0 });
     P.put(birds, 0, 0, 0, 0, 0, 0, 1, 1, 1, c.clone().multiplyScalar(.75 + rnd() * .5));
   }
   const spot = (b, a, out) => {
     const x = Math.cos(a) * b.rx + Math.cos(a * b.k + b.ph) * b.bend, z = Math.sin(a) * b.rz + Math.sin(a * b.k + b.ph) * b.bend;
-    let y = b.y + Math.sin(a * 5.3 + b.ph) * 5;
-    for (const t of towers) y += Math.max(0, t.top + 8 - y) * smooth(t.r + 42, t.r + 10, Math.hypot(x - t.x, z - t.z));
+    let y = b.y + Math.sin(a * 5.3 + b.ph) * swoop;
+    for (const t of towers) y += Math.max(0, t.top + over - y) * smooth(t.r + 42, t.r + 10, Math.hypot(x - t.x, z - t.z));
     return out.set(x, y, z);
   };
   return dt => {
@@ -3910,7 +3897,9 @@ function buildMeadow(w, rnd, nearStand, places) {
     fly.push({ x, z, y: groundAt(x, z) + 1.3 + rnd() * 1.4, ph: rnd() * 6.3, v: .5 + rnd() * .5 });
     P.put(flies, x, -50, z, 0, 0, 0, 1, 1, 1, tint.copy(srgb([0xffa62b, 0x4db8ff, 0xff6fae, 0xfff07a, 0xb98cff][n % 5])).multiplyScalar(.85 + rnd() * .15));
   }
-  const birds = addBirds(w, rnd, P, 20, 0xf2f5f7, .8, 34);
+  // The birds stay above the trees and below the balloons, and fly over the windmills' sails
+  const mills = places.filter(p => p.kind === 'windmill').map(p => ({ x: p.x, z: p.z, r: 9, top: p.hi + 23 }));
+  const birds = addBirds(P, 24, mills, { color: 0xf2f5f7, size: .9, speed: 14, low: 31, step: 1, swoop: 3, over: 4, seed: 5153 });
   // Hot air balloons drifting overhead
   const balloons = [], pal = [[0xe8362b, 0xffc928], [0x1f7fe0, 0xf6f6f2], [0x8a3fd1, 0xff8a3d], [0x18a86b, 0xffe14a]], envMat = solid();
   for (let k = 0; k < (TOUCH ? 5 : 8); k++) {
@@ -3930,7 +3919,7 @@ function buildMeadow(w, rnd, nearStand, places) {
       P.move(flies, n, f.x + Math.sin(a) * 2.6 + Math.sin(a * 2.7) * .7, f.y + Math.sin(a * 3.1) * .5, f.z + Math.cos(a * .8) * 2.6, 0, -a + 1.2, 0, .75);
     });
     sheep.instanceMatrix.needsUpdate = ducks.instanceMatrix.needsUpdate = flies.instanceMatrix.needsUpdate = true;
-    birds(t);
+    birds(dt);
     for (const m of balloons) { const u = m.userData; m.position.set(u.x + Math.sin(t * .03 + u.ph) * 28, u.y + Math.sin(t * .25 + u.ph) * 2.5, u.z + Math.cos(t * .025 + u.ph) * 28); m.rotation.y = t * .04 + u.ph; }
   };
 }
@@ -4027,7 +4016,7 @@ function buildWest(w, rnd, nearStand, places, arch, towers) {
     roll.push({ x, z, a, len, ph: rnd() * 6.3, s: .65 + rnd() * .5 });
     P.put(weeds, x, 0, z, 0, 0, 0, 1, 1, 1, tint.setRGB(.5 + rnd() * .12, .33, .15));
   }
-  const eagles = addEagles(w, P, 14, towers);
+  const eagles = addBirds(P, 14, towers, { color: 0x4f3524, size: 1.4, speed: 16, low: 30, step: 4, swoop: 5, over: 8, seed: 9091 });
   return (dt, t) => {
     for (const [m, v] of spin) m.rotation.z -= dt * v;
     roll.forEach((q, n) => {
