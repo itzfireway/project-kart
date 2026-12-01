@@ -476,11 +476,12 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-12-01.2';
+const BUILD = '2026-12-01.3';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
   ['1 Dec 2026', [
+    'Neon City: removed the glow that looked like pools of water beside the railings, and the puddles on the road',
     'Coral Tunnel looks much better: clear blue sea with foam on the beach, sunbeams and rippling light underwater, glowing tunnel rings, coral gardens, swaying kelp, jellyfish, new fish, sharks, rays, turtles and a whale, plus shipwrecks, ruins and treasure to spot',
     'Frosty Peaks looks much better: craggy snowy mountains, blue shadows and sparkling snow, snow-covered pines, log cabins with smoking chimneys, ice crystals, snow on the barriers and a cracked frozen lake',
     'Neon City looks much better: glowing road edges and barriers, neon arches, shop signs, new buildings, damp shiny roads, searchlights and flying traffic (on computers the neon glows even more)',
@@ -1904,7 +1905,7 @@ const THEMES = {
   city: {
     ground: [0x484b66, 0x55597a], edge: 0x7a7fa6, shore: 0x30323b, outer: 0x2c2e48, kerb: ['#ffc21a', '#1b1c22'], wall: ['#ff2fb4', '#24d8ff'],
     skyTop: 0x03040b, skyHor: 0x2b1f55, field: 0x16161d, fog: [0x2a1650, 130, 900], fogStorm: 0x15141f, skyStorm: [.62, .62, .7], cloud: [.2, .12, .34],
-    hemi: [0x8a86ff, 0x7a2f86, .62], sun: [0xa9bcff, .6], stormCloud: 0x100c22, roadRough: .62, roadEnv: 1.1,
+    hemi: [0x8a86ff, 0x7a2f86, .62], sun: [0xa9bcff, .6], stormCloud: 0x100c22, roadRough: .78, roadEnv: .7,
   },
   desert: {
     ground: [0xd6a565, 0xe7c085], edge: 0xb7814f, shore: 0x7f9a44, outer: 0xd3a264, kerb: ['#e2452a', '#f6f1e6'], wall: ['#e0792a', '#f4ead8'],
@@ -2241,19 +2242,6 @@ function fadeInFog(mat) {
   return mat;
 }
 const lightMat = (map, color, opacity) => new THREE.MeshBasicMaterial({ map, color: srgb(color), opacity: Math.min(1, opacity * 1.25), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-// Damp patches: the darker parts of this picture are smoother, so they mirror more of the city lights
-function dampMap(rnd) {
-  const t = canvasTex(512, 512, (x, W, H) => {
-    x.fillStyle = '#d0d0d0'; x.fillRect(0, 0, W, H);
-    for (let i = 0; i < 26; i++) {
-      const px = rnd() * W, py = rnd() * H, r = 30 + rnd() * 75, g = x.createRadialGradient(px, py, r * .3, px, py, r);
-      g.addColorStop(0, 'rgba(40,40,40,.8)'); g.addColorStop(1, 'rgba(40,40,40,0)'); x.fillStyle = g;
-      for (const oy of [-H, 0, H]) { x.save(); x.translate(0, oy); x.fillRect(px - r, py - r, r * 2, r * 2); x.restore(); }
-    }
-  });
-  t.encoding = THREE.LinearEncoding;
-  return t;
-}
 // Four kinds of building front. Each returns [how it looks, just the parts that glow].
 function makeFacades(rnd) {
   const S = TOUCH ? 512 : 1024, C = 12, cs = S / C, warm = ['#ffd58a', '#ffc46b', '#ffe6b8'], cool = ['#bfe6ff', '#8fd0ff', '#dff3ff'], pick = a => a[rnd() * a.length | 0];
@@ -2323,10 +2311,11 @@ function signAtlas() {
 }
 function buildNeon(w, rnd, dot) {
   const strip = stripGlow(), pink = NEON[0], cyan = NEON[1];
-  // Light from the road edges and the barriers spilling onto the ground
-  ribbon(0, N, HW + 3.4, HW - 4.2, .07, lightMat(strip, cyan, .34), 1, w, 1);
-  ribbon(0, N, -HW + 4.2, -HW - 3.4, .07, lightMat(strip, pink, .34), 1, w, 1);
-  sweepBars(w, [[-5, .13], [-2.5, .13], [0, .13], [2.5, .13], [5, .13]], false, lightMat(strip, pink, .4));
+  // A little light from the road edges and the barriers. Kept thin: wide glows run together in tight turns and
+  // look like pools of water.
+  ribbon(0, N, HW + 1.3, HW - 2.6, .07, lightMat(strip, cyan, .3), 1, w, 1);
+  ribbon(0, N, -HW + 2.6, -HW - 1.3, .07, lightMat(strip, pink, .3), 1, w, 1);
+  sweepBars(w, [[-1.1, .13], [0, .13], [1.1, .13]], false, lightMat(strip, pink, .22));
   // Light posts just behind the barriers, taking turns pink and blue
   const batch = makeBatch(), box = new THREE.BoxGeometry(1, 1, 1), bright = k => srgb(k).multiplyScalar(1.5), post = new THREE.Color(.012, .013, .022);
   const dark = makeBatch(), pads = [];
@@ -2338,9 +2327,6 @@ function buildNeon(w, rnd, dot) {
     batch.add(box, { x, y: y + 3.3, z, sx: .28, sy: 5, sz: .28 }, bright(c));
     pads.push({ x, y, z, c });
   }
-  const pool = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), lightMat(dot, 0xffffff, .3), Math.max(1, pads.length)), o = new THREE.Object3D();
-  pads.forEach((p, k) => { o.position.set(p.x, p.y + .16, p.z); o.scale.set(13, 1, 13); o.updateMatrix(); pool.setMatrixAt(k, o.matrix); pool.setColorAt(k, srgb(p.c)); });
-  pool.count = pads.length; pool.frustumCulled = false; w.add(pool);
   // Neon arches over the road, kept away from the start line and the ramps
   for (let k = 0; k < 9; k++) {
     let i = Math.round((k + .6) / 9 * N);
@@ -2630,9 +2616,8 @@ function buildWorld() {
   });
   const road = new THREE.MeshStandardMaterial({ map: roadTex, roughness: .9, metalness: 0, envMapIntensity: .4 });
   if (SEA) underwater(road, { light: .14 });
-  // Neon City: damp tarmac that mirrors the lights, and glowing lines (blue on one edge, pink on the other)
+  // Neon City: glowing lines (blue on one edge, pink on the other)
   if (CITY) {
-    road.roughnessMap = dampMap(rnd2);
     road.emissive.set(0xffffff);
     road.emissiveMap = canvasTex(1024, 512, (x, W, H) => {
       x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
