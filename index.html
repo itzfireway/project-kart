@@ -476,11 +476,12 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-12-01.7';
+const BUILD = '2026-12-01.8';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
   ['1 Dec 2026', [
+    'Canyon Run: fixed the mountains and rock towers having gaps you could see the sky through, and moved the clouds behind the mountains',
     'Meadow Ring: the birds now fly all around the meadow too, swooping, leaning into turns and gliding',
     'Canyon Run: the eagles now fly all around the canyon, swooping, leaning into turns and gliding',
     'Neon City: the shiny puddles on the road are back',
@@ -2943,6 +2944,8 @@ function buildWorld() {
   // Sky dome, clouds, light
   const top = new THREE.Color(LOOK.skyTop), hor = new THREE.Color(LOOK.skyHor);
   w.add(new THREE.Mesh(SNOW ? paintedSky(snowSky, sunDir) : CITY ? paintedSky(citySky, sunDir) : SEA ? paintedSky(seaSky, sunDir) : paintedSky(DESERT ? desertSky : meadowSky, sunDir), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, toneMapped: false })));
+  // The canyon's sky is bigger, so the cliffs and then the clouds all fit inside it
+  if (DESERT) w.children[w.children.length - 1].scale.setScalar(1.6);
   const skyMat = w.children[w.children.length - 1].material;
   const puff = canvasTex(128, 128, (x, W) => {
     for (let i = 0; i < 26; i++) {
@@ -2967,6 +2970,8 @@ function buildWorld() {
     const a = rnd() * 6.3, r = 280 + rnd() * 460;
     s.position.set(Math.cos(a) * r, 110 + rnd() * 90, Math.sin(a) * r);
     s.scale.set(190 + rnd() * 170, 110 + rnd() * 60, 1);
+    // Canyon clouds go behind the cliffs: in front, they make the rock look see-through
+    if (DESERT) { const far = 1060 + (r - 280) * .36; s.position.set(Math.cos(a) * far, 270 + (s.position.y - 110) * 2.4, Math.sin(a) * far); s.scale.multiplyScalar(2.1); }
     w.add(s);
   }
   // Heavy, low storm clouds that only show up when it rains
@@ -3645,7 +3650,8 @@ function mesaShape(rnd, r, h, seg) {
   }
   const wave = [];
   for (let s = 0; s < seg; s++) { const a = s / seg * Math.PI * 2; wave.push(.78 + .42 * bumpNoise(Math.cos(a) * 1.7 + seed, Math.sin(a) * 1.7 + seed) - (s % 2) * .055); }
-  const P = (k, s) => { const a = (s % seg) / seg * Math.PI * 2, [y, f] = rings[k], rr = r * f * wave[s % seg] * (1 + (bumpNoise(s * 1.3 + seed, k * .9) - .5) * .1); return [Math.cos(a) * rr, y * h, Math.sin(a) * rr]; };
+  // The last point of each ring has to be exactly the first one again, or there's a gap you can see the sky through
+  const P = (k, n) => { const s = n % seg, a = s / seg * Math.PI * 2, [y, f] = rings[k], rr = r * f * wave[s] * (1 + (bumpNoise(s * 1.3 + seed, k * .9) - .5) * .1); return [Math.cos(a) * rr, y * h, Math.sin(a) * rr]; };
   const pos = [], col = [], rubble = srgb(0xc07a48), tri = (a, b, c, q, v) => { pos.push(...a, ...b, ...c); for (let k = 0; k < 3; k++) col.push(q.r * v, q.g * v, q.b * v); };
   for (let k = 0; k < rings.length - 1; k++) for (let s = 0; s < seg; s++) {
     const a = P(k, s), b = P(k, s + 1), c = P(k + 1, s), d = P(k + 1, s + 1), n = rings[k + 1][2], q = n ? STRATA[(first + n) % 8] : rubble, v = .88 + rnd() * .24;
