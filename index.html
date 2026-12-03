@@ -476,10 +476,13 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-12-01.8';
+const BUILD = '2026-12-04.1';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
+  ['4 Dec 2026', [
+    'Fixed karts sinking into the ground when going down a hill and back up: the kart now sits on its front and back wheels and follows the slope straight away',
+  ]],
   ['1 Dec 2026', [
     'Canyon Run: fixed the mountains and rock towers having gaps you could see the sky through, and moved the clouds behind the mountains',
     'Meadow Ring: the birds now fly all around the meadow too, swooping, leaning into turns and gliding',
@@ -1474,6 +1477,7 @@ const TRACKS = {
   },
 };
 const TRACK_IDS = Object.keys(TRACKS);
+const AXLE = 1.1;   // how far the front and back wheels are from the middle of the kart
 const HW = 9, WALL = HW + 26, N = 1100;   // HW is half the road width, WALL is how far from the centre you can stray
 const LAP_CHOICES = [1, 2, 3, 5, 7];
 const LEVELS = { Easy: [.82, .9], Normal: [.9, .97], Hard: [.97, 1.03] };
@@ -1849,13 +1853,21 @@ function groundAt(x, z) {
   const gx = clamp((x + HALF) / CELL, 0, GRID - .001), gz = clamp((z + HALF) / CELL, 0, GRID - .001), a = gx | 0, b = gz | 0, fx = gx - a, fz = gz - b, w = GRID + 1;
   return (GROUND[b * w + a] * (1 - fx) + GROUND[b * w + a + 1] * fx) * (1 - fz) + (GROUND[(b + 1) * w + a] * (1 - fx) + GROUND[(b + 1) * w + a + 1] * fx) * fz;
 }
-function surfaceY(x, z, i, lat) {
-  // In and around the glass tunnel the walkway either side of the road is solid, right out to the glass
-  if (TUBE[i] && Math.abs(lat) <= TUBE_R - .2) return cy[i];
-  // and out past the walkway before each mouth you can't drop below the road
-  if (TUBE[i] === 2) return Math.max(cy[i], groundAt(x, z));
-  return Math.abs(lat) <= HW + .5 ? cy[i] : groundAt(x, z);
+// Road height at a point, blended between the two nearest samples so it's a smooth slope, not little steps
+function roadY(x, z, i) {
+  const t = ((x - cx[i]) * tx[i] + (z - cz[i]) * tz[i]) / DS, j = wrapI(t >= 0 ? i + 1 : i - 1);
+  return cy[i] + (cy[j] - cy[i]) * Math.min(1, Math.abs(t));
 }
+function surfaceY(x, z, i, lat) {
+  const ry = roadY(x, z, i);
+  // In and around the glass tunnel the walkway either side of the road is solid, right out to the glass
+  if (TUBE[i] && Math.abs(lat) <= TUBE_R - .2) return ry;
+  // and out past the walkway before each mouth you can't drop below the road
+  if (TUBE[i] === 2) return Math.max(ry, groundAt(x, z));
+  return Math.abs(lat) <= HW + .5 ? ry : groundAt(x, z);
+}
+// The ground under any point near sample hint
+function groundUnder(x, z, hint) { const l = locate(x, z, hint, 6); return surfaceY(x, z, l.i, l.lat); }
 
 function canvasTex(w, h, draw, rx = 1, ry = 1) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -5647,13 +5659,17 @@ function stepKart(k, h) {
     k.hopY = Math.max(0, k.hopY + k.hopV * h);
     if (k.hopY === 0 && k.air) land(k);
   }
-  const gy = surfaceY(k.x, k.z, k.idx, k.lat);
-  k.y += (gy - k.y) * Math.min(1, h * 16);
-  const fi = wrapI(k.idx + Math.round(1.3 / DS)), bi = wrapI(k.idx - Math.round(1.3 / DS));
-  let slope = -Math.atan2(cy[fi] - cy[bi], 2.6);
+  // Sit the kart on the ground under its front and back wheels, the way it's facing. In a dip (downhill into uphill)
+  // the ground bends up at both ends, so the kart rides on the line between them, never below it, and it rises at
+  // once with the ground (easing up made it lag behind and sink in on the climb). It only eases down.
+  const ax = Math.sin(k.yaw + k.slip) * AXLE, az = Math.cos(k.yaw + k.slip) * AXLE;
+  const gy = surfaceY(k.x, k.z, k.idx, k.lat), gf = groundUnder(k.x + ax, k.z + az, k.idx), gb = groundUnder(k.x - ax, k.z - az, k.idx);
+  const sit = Math.max(gy, (gf + gb) / 2);
+  k.y = sit >= k.y ? sit : k.y + (sit - k.y) * Math.min(1, h * 16);
+  let slope = -Math.atan2(gf - gb, 2 * AXLE);
   if (k.onRamp) slope -= Math.atan2(k.onRamp.h, k.onRamp.len * DS);
   else if (k.air) slope += clamp(-k.hopV * .025, -.3, .3);
-  k.pitch += (slope - k.pitch) * Math.min(1, h * 10);
+  k.pitch += (slope - k.pitch) * Math.min(1, h * (k.air || k.onRamp ? 10 : 30));
 
   k.stuck = race.t > 0 && Math.abs(k.v) < 2.5 ? k.stuck + h : 0;
   if (k.ai && k.stuck > 2.5) placeOnTrack(k, k.idx, clamp(k.lat, -6, 6));
