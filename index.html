@@ -476,11 +476,12 @@
 'use strict';
 // Bump BUILD on every change. When the page opens it fetches the newest copy from the server, skipping the
 // browser's saved one, and if that copy has a different BUILD it reloads once so you're never stuck on an old version.
-const BUILD = '2026-12-04.1';
+const BUILD = '2026-12-04.2';
 
 // Update log shown from the button at the bottom of the menu. Newest first: add a line here with every change.
 const UPDATES = [
   ['4 Dec 2026', [
+    'Driving up a grassy hillside off the road, the kart now leans with the hill so its wheels stay on top of the grass instead of sinking in',
     'Fixed karts sinking into the ground when going down a hill and back up: the kart now sits on its front and back wheels and follows the slope straight away',
   ]],
   ['1 Dec 2026', [
@@ -1477,7 +1478,7 @@ const TRACKS = {
   },
 };
 const TRACK_IDS = Object.keys(TRACKS);
-const AXLE = 1.1;   // how far the front and back wheels are from the middle of the kart
+const AXLE = .85, TRACK_HALF = .75;   // how far the wheels are in front of / behind and to the side of the kart's middle
 const HW = 9, WALL = HW + 26, N = 1100;   // HW is half the road width, WALL is how far from the centre you can stray
 const LAP_CHOICES = [1, 2, 3, 5, 7];
 const LEVELS = { Easy: [.82, .9], Normal: [.9, .97], Hard: [.97, 1.03] };
@@ -5316,7 +5317,7 @@ function makeRacer(name, opts, isPlayer) {
     slot: 0, lapNo: 1, lapStart: 0, laps: [], stallT: 0, gasFrom: null,
     top: 28 + st.Speed * 1.6, accel: 8 + st.Accel * 1.9, turn: 1.02 + st.Handling * .09, grass: BODIES[opts.body].grass ?? .85, mass: 1 + st.Weight * .35,
     topMul: 1, rubber: 1, idx: 0, total: 0, lat: 0, lane: 0, laneT: 0, finish: null, lap: 1, onRoad: true, stuck: 0,
-    drift: 0, driftT: 0, driftIn: 0, boostT: 0, padT: 0, hopY: 0, hopV: 0, pitch: 0, slip: 0,
+    drift: 0, driftT: 0, driftIn: 0, boostT: 0, padT: 0, hopY: 0, hopV: 0, pitch: 0, bank: 0, slip: 0,
     throttle: 0, brake: 0, wantSteer: 0, wantDrift: false,
   };
 }
@@ -5662,14 +5663,22 @@ function stepKart(k, h) {
   // Sit the kart on the ground under its front and back wheels, the way it's facing. In a dip (downhill into uphill)
   // the ground bends up at both ends, so the kart rides on the line between them, never below it, and it rises at
   // once with the ground (easing up made it lag behind and sink in on the climb). It only eases down.
-  const ax = Math.sin(k.yaw + k.slip) * AXLE, az = Math.cos(k.yaw + k.slip) * AXLE;
-  const gy = surfaceY(k.x, k.z, k.idx, k.lat), gf = groundUnder(k.x + ax, k.z + az, k.idx), gb = groundUnder(k.x - ax, k.z - az, k.idx);
-  const sit = Math.max(gy, (gf + gb) / 2);
-  k.y = sit >= k.y ? sit : k.y + (sit - k.y) * Math.min(1, h * 16);
-  let slope = -Math.atan2(gf - gb, 2 * AXLE);
+  // Across a hillside it leans too, so the uphill wheels don't go into the grass.
+  const ya = k.yaw + k.slip, fx = Math.sin(ya), fz = Math.cos(ya), rx = Math.cos(ya), rz = -Math.sin(ya);
+  const s = k.megaT > 0 ? k.megaS || 1 : 1, L = AXLE * s, W = TRACK_HALF * s;
+  const wheel = (f, r) => groundUnder(k.x + fx * f + rx * r, k.z + fz * f + rz * r, k.idx);
+  const gFL = wheel(L, W), gFR = wheel(L, -W), gBL = wheel(-L, W), gBR = wheel(-L, -W);
+  let slope = -Math.atan2((gFL + gFR) - (gBL + gBR), 4 * L);
   if (k.onRamp) slope -= Math.atan2(k.onRamp.h, k.onRamp.len * DS);
   else if (k.air) slope += clamp(-k.hopV * .025, -.3, .3);
-  k.pitch += (slope - k.pitch) * Math.min(1, h * (k.air || k.onRamp ? 10 : 30));
+  const ground = !k.air && !k.onRamp;
+  k.pitch += (slope - k.pitch) * Math.min(1, h * (ground ? 30 : 10));
+  const lean = ground ? Math.atan2((gFL + gBL) - (gFR + gBR), 4 * W) : 0;
+  k.bank += (lean - k.bank) * Math.min(1, h * (ground ? 30 : 6));
+  // Height: low enough that it's on the ground, but high enough that no wheel (as the kart is now tipped) is under it
+  const lift = (f, r) => -r * Math.sin(k.bank) * Math.cos(k.pitch) + f * Math.sin(k.pitch);
+  const sit = Math.max(surfaceY(k.x, k.z, k.idx, k.lat), gFL + lift(L, W), gFR + lift(L, -W), gBL + lift(-L, W), gBR + lift(-L, -W));
+  k.y = sit >= k.y ? sit : k.y + (sit - k.y) * Math.min(1, h * 16);
 
   k.stuck = race.t > 0 && Math.abs(k.v) < 2.5 ? k.stuck + h : 0;
   if (k.ai && k.stuck > 2.5) placeOnTrack(k, k.idx, clamp(k.lat, -6, 6));
@@ -6229,7 +6238,7 @@ function renderKart(k, dt) {
   k.megaS += (megaWant - k.megaS) * Math.min(1, dt * 7);
   g.scale.setScalar(k.megaS * (k.megaT > MEGA_TIME - .5 ? 1 + Math.sin((MEGA_TIME - k.megaT) * 25) * .06 : 1));
   k.bubble.scale.setScalar(k.megaS);
-  g.rotation.set(k.pitch, k.yaw + k.slip + spinYaw + (k.flipKind === 2 ? k.flipAngle : 0), k.flipKind === 1 ? k.flipAngle : 0);
+  g.rotation.set(k.pitch, k.yaw + k.slip + spinYaw + (k.flipKind === 2 ? k.flipAngle : 0), (k.bank || 0) + (k.flipKind === 1 ? k.flipAngle : 0));
   k.view.update(dt, k.v, k.drift ? clamp(k.drift * .2 + k.steer * .8, -1, 1) : k.steer);
   if (k.tag) {
     // Grows with distance so a name stays the same size on screen however far ahead the kart is
@@ -7588,7 +7597,7 @@ function netFinished(k) {
 
 const SNAP_LEN = 22;
 function netSnapshot(k) {
-  return [k.slot, round(k.x, 2), round(k.y, 2), round(k.z, 2), round(k.yaw, 3), round(k.v, 2), round(k.steer, 2), k.drift, round(k.driftT, 2), round(k.boostT, 2), round(k.hopY, 2), round(k.pitch, 3), k.total, round(k.spinT, 2), round(k.starT, 2), round(k.shieldT, 2), round(k.flipAngle, 2), k.flipKind, round(k.megaT, 2), round(k.freezeT, 2), round(k.phaseT, 2), round(k.soakT || 0, 2)];
+  return [k.slot, round(k.x, 2), round(k.y, 2), round(k.z, 2), round(k.yaw, 3), round(k.v, 2), round(k.steer, 2), k.drift, round(k.driftT, 2), round(k.boostT, 2), round(k.hopY, 2), round(k.pitch, 3), k.total, round(k.spinT, 2), round(k.starT, 2), round(k.shieldT, 2), round(k.flipAngle, 2), k.flipKind, round(k.megaT, 2), round(k.freezeT, 2), round(k.phaseT, 2), round(k.soakT || 0, 2), round(k.bank, 3)];
 }
 function netStore(k, snap) {
   if (!k?.remote || !Array.isArray(snap) || snap.length !== SNAP_LEN || !snap.every(Number.isFinite)) return;
@@ -7619,7 +7628,7 @@ function netInterpolate() {
     k.v = mix(5); k.steer = mix(6); k.drift = b[7]; k.driftT = b[8]; k.driftIn = k.drift ? Math.min(1, k.driftIn + .04) : 0;
     k.boostT = b[9]; k.hopY = Math.max(0, mix(10)); k.pitch = mix(11); k.total = b[12];
     k.spinT = clamp(b[13], 0, SPIN); k.starT = clamp(b[14], 0, 10); k.shieldT = clamp(b[15], 0, 15);
-    k.flipAngle = clamp(b[16], -7, 7); k.flipKind = clamp(Math.round(b[17]), 0, 2); k.megaT = clamp(b[18], 0, MEGA_TIME); k.freezeT = clamp(b[19], 0, FREEZE_TIME); k.phaseT = clamp(b[20], 0, PHASE_TIME); k.soakT = clamp(b[21], 0, SOAK_TIME);
+    k.flipAngle = clamp(b[16], -7, 7); k.flipKind = clamp(Math.round(b[17]), 0, 2); k.megaT = clamp(b[18], 0, MEGA_TIME); k.freezeT = clamp(b[19], 0, FREEZE_TIME); k.phaseT = clamp(b[20], 0, PHASE_TIME); k.soakT = clamp(b[21], 0, SOAK_TIME); k.bank = b.length > 22 ? clamp(mix(22), -1, 1) : 0;
     // A short gap in the connection: keep rolling rather than stop dead
     const late = clamp(when - list[list.length - 1].at, 0, COAST_MS) / 1000;
     if (i === list.length - 1 && late > 0) { k.x += Math.sin(k.yaw) * k.v * late; k.z += Math.cos(k.yaw) * k.v * late; }
